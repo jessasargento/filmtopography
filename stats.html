@@ -26,6 +26,26 @@
   .track i { display:block; height:100%; border-radius:7px; background:var(--c); }
   .r b { font-variant-numeric:tabular-nums; min-width:44px; text-align:right; }
   @media (max-width:520px) { .grid { grid-template-columns:1fr; } }
+
+  .explorer { margin-top:16px; padding:16px; }
+  .explorer h2 { font-size:16px; margin:0; } .explorer > p { margin:2px 0 12px; color:var(--muted); font-size:12px; }
+  .ctls { display:grid; grid-template-columns:repeat(auto-fit,minmax(175px,1fr)); gap:10px 12px; margin:10px 0; }
+  .ctls label { display:flex; flex-direction:column; gap:3px; color:var(--muted); font-size:12px; }
+  .ctls label.ck { flex-direction:row; align-items:center; gap:6px; align-self:end; padding-bottom:8px; }
+  .ctls label.ck input { width:auto; }
+  .sec { color:var(--muted); font-size:12px; margin-top:10px; display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0; }
+  .chip2 { width:auto; padding:3px 10px; border-radius:999px; font-size:12px; border:1px solid var(--line); background:var(--bg); color:var(--muted); cursor:pointer; }
+  .chip2:hover { color:var(--fg); }
+  .chip2.on { color:#2c1919; border-color:transparent; font-weight:600; }
+  .xbtns { display:flex; gap:6px; flex-wrap:wrap; } .xbtns button { width:auto; padding:3px 10px; font-size:12px; }
+  .pin { position:relative; max-width:320px; flex:1; min-width:220px; }
+  #xsugg { display:none; position:absolute; z-index:20; left:0; right:0; top:100%; background:var(--surface-2); border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  #xsugg div { padding:6px 9px; cursor:pointer; } #xsugg div:hover { background:var(--mauve); }
+  #xchart { overflow-x:auto; margin-top:12px; background:#2c1919; border-radius:8px; }
+  .hint { color:var(--muted); padding:36px 12px; text-align:center; }
+  #xnote { color:var(--muted); font-size:12px; margin-top:6px; }
+  #tip { position:fixed; z-index:50; display:none; pointer-events:none; background:var(--surface-2); border:1px solid var(--line); padding:5px 9px; border-radius:8px; font-size:12px; }
 </style>
 </head>
 <body>
@@ -46,6 +66,38 @@
     <section class="card chart" style="--c:var(--rose)"><h2>Top locations</h2><p>Landmarks, studios, streets, castles &amp; nature (cities excluded) · click to open on the map</p><div id="locations"></div></section>
     <section class="card chart" style="--c:var(--blue)"><h2>Top genres</h2><p>Number of films per genre (a film counts once per genre) · click to filter the map</p><div id="genres"></div></section>
   </div>
+
+  <section class="card explorer" id="explorer">
+    <h2>Genre explorer</h2>
+    <p>Pick a chart type, then adjust genres, locations, scale and values. Hover for exact numbers.</p>
+    <div class="ctls">
+      <label>Chart
+        <select id="xt"><option value="dot">Dot plot (films per genre)</option><option value="stack">Stacked bars (genre mix)</option><option value="heat">Co-occurrence heatmap</option></select></label>
+      <label>Values <select id="xv"></select></label>
+      <label data-t="dot heat">Scale <select id="xl"><option value="linear">Linear</option><option value="log">Log</option></select></label>
+      <label>Genre order <select id="xo"><option value="pop">Most films first</option><option value="alpha">A–Z</option></select></label>
+      <label class="loc">Locations by <select id="xg"><option value="places">Places (all types)</option><option value="cities">Cities &amp; towns only</option><option value="countries">Countries</option></select></label>
+      <label class="loc">How many <select id="xn"><option>5</option><option>8</option><option selected>10</option><option>15</option><option>20</option><option>30</option><option>40</option></select></label>
+      <label class="loc">Rank / sort by <select id="xs"><option value="films">Total films</option><option value="sel">Films in selected genres</option><option value="name">A–Z (of the top by total)</option></select></label>
+      <label class="ck" data-t="stack heat"><input type="checkbox" id="xlab" checked> Show values</label>
+      <label class="ck" data-t="heat"><input type="checkbox" id="xdiag"> Show diagonal</label>
+      <label class="ck" data-t="heat"><input type="checkbox" id="xres"> Only films at chosen locations</label>
+    </div>
+
+    <div class="sec">Genres
+      <span class="xbtns" id="xpre"><button data-p="all">All</button><button data-p="top5">Top 5</button><button data-p="classic">Romance · Drama · Doc · Crime</button><button data-p="none">None</button></span></div>
+    <div class="chips" id="xgen"></div>
+
+    <div class="sec loc">Pin locations (overrides “how many”)
+      <span class="pin"><input id="xloc" placeholder="Search a place, city or country…" autocomplete="off"><div id="xsugg"></div></span>
+      <span class="xbtns"><button id="xclr">Clear pins</button></span></div>
+    <div class="chips loc" id="xpins"></div>
+
+    <div id="xchart"><p class="hint">Loading…</p></div>
+    <div class="sec"><span id="xnote"></span>
+      <span class="xbtns" style="margin-left:auto"><button id="xsvg">Download SVG</button><button id="xpng">Download PNG</button></span></div>
+  </section>
+  <div id="tip"></div>
 </main>
 
 <script>
@@ -53,7 +105,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let D, S;
 
-fetch('data.json').then(r => r.json()).then(d => { D = d; compute(); render(); $('n').onchange = render; })
+fetch('data.json').then(r => r.json()).then(d => { D = d; compute(); render(); $('n').onchange = render; explorerInit(); })
   .catch(() => $('countries').textContent = 'Could not load data.json — serve this folder over http (python -m http.server).');
 
 function compute() {
@@ -95,6 +147,275 @@ function render() {
   bars('cities', S.cities.slice(0, n), 'place');
   bars('locations', S.locations.slice(0, n), 'place');
   bars('genres', S.genres.slice(0, n), 'genre');
+}
+
+/* ======================= Genre explorer ======================= */
+const X = { sel: new Set(), custom: [], touched: false, gtot: [] };
+const PRESET = ['Romance', 'Drama', 'Documentary', 'Crime'];
+const VALS = {
+  dot:   [['count', 'Number of films'], ['share', '% of films at the location']],
+  stack: [['count', 'Number of films'], ['films', '% of films at the location'], ['norm', '% of selected genres (sums to 100)']],
+  heat:  [['count', 'Number of films'], ['pct', '% of row genre']],
+};
+const GCOL = ['#de6f6f','#f2c879','#7fb2d0','#8fcf9b','#b58ee0','#f2a1c4','#e8956b','#5fb7b0','#c9d96b','#a98467','#d98cb3','#6f8fd9','#e0c4a8','#9bd1e6','#f08a5d','#b8b8d1','#7bc67b','#d4a5a5','#cfcfcf'];
+const gcol = i => GCOL[i % GCOL.length];
+const cut = (s, n = 42) => s.length > n ? s.slice(0, n - 1) + '…' : s;
+const nf = v => v >= 1000 ? (v / 1000).toFixed(v >= 10000 ? 0 : 1).replace(/\.0$/, '') + 'k' : String(Math.round(v));
+const full = v => Math.round(v).toLocaleString();
+const gcache = {};
+const RAMP = ['#34211f', '#834345', '#de6f6f', '#f2c879', '#fff3d6'].map(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)));
+
+function groups(mode) {
+  if (gcache[mode]) return gcache[mode];
+  const cityCat = D.cats.indexOf('Towns & cities'), m = new Map();
+  D.places.forEach((p, i) => {
+    if (mode === 'cities' && p[4] !== cityCat) return;
+    const key = mode === 'countries' ? p[3] : String(i);
+    if (!key) return;
+    let g = m.get(key);
+    if (!g) { g = { key, label: mode === 'countries' ? p[3] : p[0] + (p[3] ? ` (${p[3]})` : ''), set: new Set() }; m.set(key, g); }
+    p[5].forEach(f => g.set.add(f));
+  });
+  return gcache[mode] = [...m.values()].map(g => ({ key: g.key, label: g.label, films: [...g.set], n: g.set.size }));
+}
+function gcounts(g) {
+  if (!g.gc) { g.gc = new Array(D.genres.length).fill(0); g.films.forEach(f => D.films[f][2].forEach(x => g.gc[x]++)); }
+  return g.gc;
+}
+
+function readOpts() {
+  return { t: $('xt').value, grp: $('xg').value, n: +$('xn').value, sort: $('xs').value, order: $('xo').value, val: $('xv').value,
+           scale: $('xl').value, labels: $('xlab').checked, diag: $('xdiag').checked, restrict: $('xres').checked };
+}
+
+function explorerInit() {
+  X.gtot = new Array(D.genres.length).fill(0);
+  D.films.forEach(f => f[2].forEach(g => X.gtot[g]++));
+  setVals(); setDefaults(); drawChips(); applyVis(); draw();
+
+  $('xt').onchange = () => { setVals(); setDefaults(); drawChips(); applyVis(); draw(); };
+  ['xv', 'xl', 'xo', 'xn', 'xs', 'xlab', 'xdiag'].forEach(id => $(id).onchange = draw);
+  $('xres').onchange = () => { applyVis(); draw(); };
+  $('xg').onchange = () => { X.custom = []; drawPins(); draw(); };
+  $('xgen').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const i = +b.dataset.i; X.sel.has(i) ? X.sel.delete(i) : X.sel.add(i);
+    X.touched = true; drawChips(); draw();
+  };
+  $('xpre').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const p = b.dataset.p, all = D.genres.map((_, i) => i);
+    X.sel = new Set(p === 'all' ? all : p === 'none' ? [] : p === 'top5' ? all.sort((a, b) => X.gtot[b] - X.gtot[a]).slice(0, 5) : PRESET.map(n => D.genres.indexOf(n)).filter(i => i >= 0));
+    X.touched = true; drawChips(); draw();
+  };
+  $('xloc').oninput = () => {
+    const q = $('xloc').value.trim().toLowerCase(), box = $('xsugg');
+    if (q.length < 2) { box.style.display = 'none'; return; }
+    const hits = groups($('xg').value).filter(g => g.label.toLowerCase().includes(q)).sort((a, b) => b.n - a.n).slice(0, 8);
+    box.innerHTML = hits.map(g => `<div data-k="${esc(g.key)}" data-l="${esc(g.label)}">${esc(g.label)} <small style="color:var(--muted)">${g.n.toLocaleString()} films</small></div>`).join('');
+    box.style.display = hits.length ? 'block' : 'none';
+  };
+  $('xsugg').onclick = e => {
+    const d = e.target.closest('div'); if (!d) return;
+    if (!X.custom.some(c => c.key === d.dataset.k)) X.custom.push({ key: d.dataset.k, label: d.dataset.l });
+    $('xloc').value = ''; $('xsugg').style.display = 'none'; drawPins(); draw();
+  };
+  $('xpins').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    X.custom = X.custom.filter(c => c.key !== b.dataset.k); drawPins(); draw();
+  };
+  $('xclr').onclick = () => { X.custom = []; drawPins(); draw(); };
+  document.addEventListener('click', e => { if (!$('xloc').parentNode.contains(e.target)) $('xsugg').style.display = 'none'; });
+
+  const tip = $('tip'), ch = $('xchart');
+  ch.addEventListener('mousemove', e => {
+    const t = e.target.closest('[data-tip]');
+    if (!t) { tip.style.display = 'none'; return; }
+    tip.textContent = t.dataset.tip; tip.style.display = 'block';
+    tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8) + 'px';
+    tip.style.top = (e.clientY + 14) + 'px';
+  });
+  ch.addEventListener('mouseleave', () => tip.style.display = 'none');
+  $('xsvg').onclick = () => save(new Blob([svgText()], { type: 'image/svg+xml' }), 'genre-chart.svg');
+  $('xpng').onclick = () => {
+    const el = ch.querySelector('svg'); if (!el) return;
+    const vb = el.viewBox.baseVal, url = URL.createObjectURL(new Blob([svgText()], { type: 'image/svg+xml' })), img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas'); c.width = vb.width * 2; c.height = vb.height * 2;
+      const x = c.getContext('2d'); x.scale(2, 2); x.drawImage(img, 0, 0, vb.width, vb.height);
+      c.toBlob(b => save(b, 'genre-chart.png')); URL.revokeObjectURL(url);
+    };
+    img.src = url;
+  };
+}
+
+function save(blob, name) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function svgText() {
+  const el = $('xchart').querySelector('svg'); if (!el) return '';
+  const c = el.cloneNode(true), vb = el.viewBox.baseVal;
+  c.setAttribute('width', vb.width); c.setAttribute('height', vb.height); c.style.maxWidth = '';
+  return c.outerHTML;
+}
+
+function setVals() {
+  $('xv').innerHTML = VALS[$('xt').value].map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+}
+function setDefaults() {
+  if (X.touched) return;
+  const all = D.genres.map((_, i) => i);
+  X.sel = new Set($('xt').value === 'dot' ? PRESET.map(n => D.genres.indexOf(n)).filter(i => i >= 0) : all);
+}
+function applyVis() {
+  const t = $('xt').value;
+  document.querySelectorAll('#explorer [data-t]').forEach(el => el.style.display = el.dataset.t.split(' ').includes(t) ? '' : 'none');
+  const hideLoc = t === 'heat' && !$('xres').checked;
+  document.querySelectorAll('#explorer .loc').forEach(el => el.style.display = hideLoc ? 'none' : '');
+}
+function drawChips() {
+  $('xgen').innerHTML = D.genres.map((g, i) => {
+    const on = X.sel.has(i);
+    return `<button class="chip2${on ? ' on' : ''}" data-i="${i}" style="${on ? 'background:' + gcol(i) : 'border-left:4px solid ' + gcol(i)}">${esc(g)}</button>`;
+  }).join('');
+}
+function drawPins() {
+  $('xpins').innerHTML = X.custom.map(c => `<button class="chip2 on" style="background:var(--coral)" data-k="${esc(c.key)}" title="Remove">${esc(c.label)} ✕</button>`).join('');
+}
+
+function genreOrder(o) {
+  const g = [...X.sel];
+  return o.order === 'alpha' ? g.sort((a, b) => D.genres[a].localeCompare(D.genres[b])) : g.sort((a, b) => X.gtot[b] - X.gtot[a]);
+}
+
+function chosen(o, gens) {
+  const all = groups(o.grp);
+  all.forEach(g => { let s = 0; const c = gcounts(g); gens.forEach(i => s += c[i]); g._s = s; });
+  const cmp = o.sort === 'name' ? (a, b) => a.label.localeCompare(b.label) : o.sort === 'sel' ? (a, b) => b._s - a._s : (a, b) => b.n - a.n;
+  if (X.custom.length) { const k = new Set(X.custom.map(c => c.key)); return all.filter(g => k.has(g.key)).sort(cmp); }
+  if (o.sort === 'name') return all.slice().sort((a, b) => b.n - a.n).slice(0, o.n).sort(cmp);
+  return all.slice().sort(cmp).slice(0, o.n);
+}
+
+function draw() {
+  const o = readOpts(), gens = genreOrder(o), box = $('xchart');
+  if (gens.length < (o.t === 'heat' ? 2 : 1)) {
+    box.innerHTML = `<p class="hint">Pick ${o.t === 'heat' ? 'at least two genres' : 'at least one genre'} above.</p>`;
+    $('xnote').textContent = ''; return;
+  }
+  const rows = chosen(o, gens);
+  if (o.t !== 'heat' && !rows.length) { box.innerHTML = '<p class="hint">No locations to show.</p>'; return; }
+  box.innerHTML = o.t === 'dot' ? dotPlot(rows, gens, o) : o.t === 'stack' ? stackPlot(rows, gens, o) : heatmap(rows, gens, o);
+  const unit = { places: 'places', cities: 'cities & towns', countries: 'countries' }[o.grp];
+  $('xnote').textContent = o.t === 'heat'
+    ? `${gens.length} genres · ${o.restrict ? 'films at ' + rows.length + ' ' + unit : 'all ' + D.films.length.toLocaleString() + ' films'}. A film with several genres counts once in each.`
+    : `${rows.length} ${unit} · ${gens.length} genres. A film with several genres counts once in each.`;
+}
+
+/* ---------- shared helpers ---------- */
+const lw = rows => Math.min(300, Math.max(90, 6.6 * Math.max(...rows.map(r => cut(r.label).length)) + 18));
+const wrap = (w, h, inner) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="100%" style="max-width:${w}px;display:block;margin:auto" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="12"><rect width="${w}" height="${h}" fill="#2c1919"/>${inner}</svg>`;
+function axisTicks(max, log) {
+  if (log) { const t = [{ v: 0, p: 0 }]; for (let v = 1; ; v *= 10) { const p = Math.log10(v + 1); t.push({ v, p }); if (p >= max) break; } return t; }
+  const raw = (max || 1) / 5, mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= raw), t = [];
+  for (let i = 0; ; i++) { const v = +(i * step).toFixed(6); t.push({ v, p: v }); if (v >= max) break; }
+  return t;
+}
+function legend(gens, x, y) {
+  return gens.map((g, i) => `<circle cx="${x + 6}" cy="${y + i * 18 + 6}" r="5.5" fill="${gcol(g)}"/><text x="${x + 18}" y="${y + i * 18 + 10}" fill="#f7e8e6">${esc(D.genres[g])}</text>`).join('');
+}
+function ramp(t) {
+  t = Math.max(0, Math.min(1, t)); const k = t * (RAMP.length - 1), i = Math.min(Math.floor(k), RAMP.length - 2), u = k - i, a = RAMP[i], b = RAMP[i + 1];
+  return `rgb(${[0, 1, 2].map(j => Math.round(a[j] + (b[j] - a[j]) * u)).join(',')})`;
+}
+const axisTitle = (x, y, txt) => `<text x="${x}" y="${y}" text-anchor="middle" fill="#c49a9a">${esc(txt)}</text>`;
+
+/* ---------- 1. dot plot ---------- */
+function dotPlot(rows, gens, o) {
+  const RH = 28, ML = lw(rows), LEG = 150, W = 980, MT = 14, MB = 52, PW = W - ML - LEG - 24, log = o.scale === 'log', pct = o.val === 'share';
+  const f = v => log ? Math.log10(v + 1) : v;
+  const val = (g, gi) => pct ? 100 * gcounts(g)[gi] / g.n : gcounts(g)[gi];
+  let max = 0; rows.forEach(g => gens.forEach(gi => max = Math.max(max, f(val(g, gi)))));
+  const ticks = axisTicks(max, log), top = ticks[ticks.length - 1].p || 1, x = p => ML + PW * p / top;
+  const ph = rows.length * RH, H = MT + Math.max(ph, gens.length * 18 + 8) + MB;
+  let s = ticks.map(t => `<line x1="${x(t.p)}" x2="${x(t.p)}" y1="${MT}" y2="${MT + ph}" stroke="#582c2f" opacity=".7"/><text x="${x(t.p)}" y="${MT + ph + 16}" text-anchor="middle" fill="#c49a9a">${nf(t.v)}${pct ? '%' : ''}</text>`).join('');
+  rows.forEach((g, i) => {
+    const cy = MT + i * RH + RH / 2;
+    s += `<line x1="${ML}" x2="${ML + PW}" y1="${cy}" y2="${cy}" stroke="#582c2f" opacity=".5"/><text x="${ML - 10}" y="${cy + 4}" text-anchor="end" fill="#f7e8e6"><title>${esc(g.label)}</title>${esc(cut(g.label))}</text>`;
+    gens.forEach(gi => {
+      const c = gcounts(g)[gi];
+      s += `<circle cx="${x(f(val(g, gi)))}" cy="${cy}" r="6" fill="${gcol(gi)}" fill-opacity=".92" stroke="#1c1010" stroke-width=".8" data-tip="${esc(g.label)} · ${esc(D.genres[gi])}: ${full(c)} films (${(100 * c / g.n).toFixed(1)}% of ${full(g.n)})"/>`;
+    });
+  });
+  s += axisTitle(ML + PW / 2, MT + ph + 40, (pct ? '% of films at this location' : 'Number of films for this genre') + (log ? ' (log scale)' : ''));
+  return wrap(W, H, s + legend(gens, W - LEG, MT));
+}
+
+/* ---------- 2. stacked bars ---------- */
+function stackPlot(rows, gens, o) {
+  const RH = 34, ML = lw(rows), LEG = 150, W = 980, MT = 14, MB = 52, PW = W - ML - LEG - 24;
+  const seg = rows.map(g => {
+    const c = gcounts(g), sum = gens.reduce((a, i) => a + c[i], 0);
+    return gens.map(i => o.val === 'count' ? c[i] : o.val === 'films' ? 100 * c[i] / g.n : (sum ? 100 * c[i] / sum : 0));
+  });
+  const max = o.val === 'norm' ? 100 : Math.max(...seg.map(r => r.reduce((a, b) => a + b, 0)));
+  const ticks = axisTicks(max, false), top = ticks[ticks.length - 1].p || 1, x = p => ML + PW * p / top, pct = o.val !== 'count';
+  const ph = rows.length * RH, H = MT + Math.max(ph, gens.length * 18 + 8) + MB;
+  let s = ticks.map(t => `<line x1="${x(t.p)}" x2="${x(t.p)}" y1="${MT}" y2="${MT + ph}" stroke="#582c2f" opacity=".6"/><text x="${x(t.p)}" y="${MT + ph + 16}" text-anchor="middle" fill="#c49a9a">${nf(t.v)}${pct ? '%' : ''}</text>`).join('');
+  rows.forEach((g, i) => {
+    const y = MT + i * RH + 4, h = RH - 8; let acc = 0;
+    s += `<text x="${ML - 10}" y="${y + h / 2 + 4}" text-anchor="end" fill="#f7e8e6"><title>${esc(g.label)}</title>${esc(cut(g.label))}</text>`;
+    gens.forEach((gi, k) => {
+      const v = seg[i][k], x0 = x(acc), w = x(acc + v) - x0; acc += v;
+      if (w <= 0) return;
+      const c = gcounts(g)[gi];
+      s += `<rect x="${x0}" y="${y}" width="${w}" height="${h}" fill="${gcol(gi)}" stroke="#2c1919" stroke-width=".8" data-tip="${esc(g.label)} · ${esc(D.genres[gi])}: ${full(c)} films (${(100 * c / g.n).toFixed(1)}% of ${full(g.n)})"/>`;
+      if (o.labels && w > 30) s += `<text x="${x0 + w / 2}" y="${y + h / 2 + 4}" text-anchor="middle" fill="#2c1919" font-size="11" pointer-events="none">${pct ? Math.round(v) : nf(v)}</text>`;
+    });
+  });
+  const title = { count: 'Number of films', films: '% of films at this location (genres overlap, so bars can pass 100%)', norm: 'Share of selected genres (%)' }[o.val];
+  return wrap(W, H, s + axisTitle(ML + PW / 2, MT + ph + 40, title) + legend(gens, W - LEG, MT));
+}
+
+/* ---------- 3. co-occurrence heatmap ---------- */
+function heatmap(rows, gens, o) {
+  const n = gens.length, pos = new Map(gens.map((g, i) => [g, i]));
+  const M = Array.from({ length: n }, () => new Array(n).fill(0));
+  let films;
+  if (o.restrict && rows.length) { const st = new Set(); rows.forEach(r => r.films.forEach(f => st.add(f))); films = [...st]; }
+  else if (o.restrict) films = [];
+  else films = D.films.map((_, i) => i);
+  films.forEach(f => {
+    const ix = []; D.films[f][2].forEach(g => { if (pos.has(g)) ix.push(pos.get(g)); });
+    ix.forEach(a => ix.forEach(b => M[a][b]++));
+  });
+  const val = (a, b) => o.val === 'pct' ? (M[a][a] ? 100 * M[a][b] / M[a][a] : 0) : M[a][b];
+  const log = o.scale === 'log', f = v => log ? Math.log10(v + 1) : v;
+  let max = 0; for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) if (a !== b || o.diag) max = Math.max(max, f(val(a, b)));
+  max = max || 1;
+  const ML = Math.min(150, 7 * Math.max(...gens.map(g => D.genres[g].length)) + 16), cs = Math.max(20, Math.min(48, Math.floor((900 - ML - 130) / n)));
+  const GW = cs * n, MT = 10, W = ML + GW + 130, H = MT + GW + 110;
+  let s = '';
+  for (let a = 0; a < n; a++) {
+    s += `<text x="${ML - 8}" y="${MT + a * cs + cs / 2 + 4}" text-anchor="end" fill="#f7e8e6">${esc(D.genres[gens[a]])}</text>`;
+    s += `<text transform="translate(${ML + a * cs + cs / 2 + 4},${MT + GW + 12}) rotate(-55)" text-anchor="end" fill="#f7e8e6">${esc(D.genres[gens[a]])}</text>`;
+    for (let b = 0; b < n; b++) {
+      if (a === b && !o.diag) { s += `<rect x="${ML + b * cs}" y="${MT + a * cs}" width="${cs}" height="${cs}" fill="#241414" stroke="#2c1919" stroke-width="1.5"/>`; continue; }
+      const v = val(a, b), t = f(v) / max;
+      const tip = `${D.genres[gens[a]]} + ${D.genres[gens[b]]}: ${full(M[a][b])} films` + (a !== b ? ` (${(M[a][a] ? 100 * M[a][b] / M[a][a] : 0).toFixed(1)}% of ${D.genres[gens[a]]} films)` : '');
+      s += `<rect x="${ML + b * cs}" y="${MT + a * cs}" width="${cs}" height="${cs}" fill="${ramp(t)}" stroke="#2c1919" stroke-width="1.5" data-tip="${esc(tip)}"/>`;
+      if (o.labels && cs >= 26) s += `<text x="${ML + b * cs + cs / 2}" y="${MT + a * cs + cs / 2 + 4}" text-anchor="middle" font-size="${cs >= 36 ? 11 : 9}" fill="${t > .55 ? '#2c1919' : '#f7e8e6'}" pointer-events="none">${o.val === 'pct' ? Math.round(v) : nf(v)}</text>`;
+    }
+  }
+  const bx = ML + GW + 34, bh = Math.min(GW, 260);
+  s += `<defs><linearGradient id="hg" x1="0" y1="1" x2="0" y2="0">${RAMP.map((c, i) => `<stop offset="${i / (RAMP.length - 1)}" stop-color="rgb(${c.join(',')})"/>`).join('')}</linearGradient></defs><rect x="${bx}" y="${MT}" width="14" height="${bh}" fill="url(#hg)" rx="3"/>`;
+  for (let k = 0; k <= 4; k++) {
+    const t = k / 4, v = log ? 10 ** (t * max) - 1 : t * max;
+    s += `<text x="${bx + 22}" y="${MT + bh - t * bh + 4}" fill="#c49a9a">${o.val === 'pct' ? Math.round(v) + '%' : nf(v)}</text>`;
+  }
+  return wrap(W, H, s);
 }
 </script>
 </body>
