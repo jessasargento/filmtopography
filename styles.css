@@ -1,0 +1,36 @@
+/* Shared theme for index.html (map) and stats.html (synthesis).
+   Palette: the 5 coral -> near-black shades from the reference swatch,
+   plus gold and dusty blue as complementary accents. */
+:root {
+  --bg: #1c1010;        /* page background (a touch darker than the swatch's darkest) */
+  --surface: #2c1919;   /* swatch 5: cards, panels */
+  --surface-2: #3a2123; /* hover / raised */
+  --line: #582c2f;      /* swatch 4: borders */
+  --mauve: #834345;     /* swatch 3 */
+  --rose: #b05a5a;      /* swatch 2 */
+  --coral: #de6f6f;     /* swatch 1: main accent */
+  --gold: #f2c879;      /* accent: links, highlights */
+  --blue: #7fb2d0;      /* accent: secondary charts */
+  --fg: #f7e8e6;
+  --muted: #c49a9a;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; background: var(--bg); color: var(--fg);
+  font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+a { color: var(--gold); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, .5); }
+input, select, button { font: inherit; padding: 7px 9px; width: 100%; color: var(--fg);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+input::placeholder { color: var(--muted); }
+input:focus, select:focus { outline: 2px solid var(--coral); outline-offset: -1px; }
+button { cursor: pointer; background: var(--surface-2); }
+button:hover { background: var(--mauve); }
+
+/* page switcher */
+.tabs { display: flex; gap: 6px; }
+.tabs a { flex: 1; text-align: center; padding: 6px 10px; border-radius: 8px; text-decoration: none;
+  color: var(--muted); background: var(--bg); border: 1px solid var(--line); }
+.tabs a:not(.on):hover { color: var(--fg); border-color: var(--rose); }
+.tabs a.on { background: var(--coral); border-color: var(--coral); color: #2c1919; font-weight: 600; }

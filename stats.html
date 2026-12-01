@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Film Locations – Synthesis</title>
+<link rel="stylesheet" href="styles.css">
+<style>
+  html, body { height:auto; }
+  main { max-width:1200px; margin:0 auto; padding:20px 16px 48px; }
+  header { display:flex; flex-wrap:wrap; gap:12px 20px; align-items:center; justify-content:space-between; margin-bottom:18px; }
+  h1 { font-size:22px; margin:0; }
+  .tabs { width:230px; }
+  .ctl { display:flex; align-items:center; gap:8px; color:var(--muted); } .ctl select { width:auto; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; margin-bottom:16px; }
+  .kpi { padding:14px 16px; }
+  .kpi b { display:block; font-size:28px; color:var(--gold); line-height:1.1; }
+  .kpi span { color:var(--muted); font-size:12px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(420px,1fr)); gap:16px; }
+  .chart { padding:16px; }
+  .chart h2 { font-size:16px; margin:0; } .chart p { margin:2px 0 12px; color:var(--muted); font-size:12px; }
+  .r { display:grid; grid-template-columns:minmax(90px,38%) 1fr auto; gap:10px; align-items:center; padding:3px 0; }
+  .lab { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--fg); text-decoration:none; }
+  a.lab:hover { color:var(--gold); text-decoration:underline; }
+  .track { height:14px; background:var(--bg); border-radius:7px; overflow:hidden; }
+  .track i { display:block; height:100%; border-radius:7px; background:var(--c); }
+  .r b { font-variant-numeric:tabular-nums; min-width:44px; text-align:right; }
+  @media (max-width:520px) { .grid { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>🎬 Synthesis</h1>
+    <nav class="tabs"><a href="index.html">Map</a><a class="on" href="stats.html">Synthesis</a></nav>
+    <label class="ctl">Show top
+      <select id="n"><option>10</option><option selected>15</option><option>25</option><option>50</option></select>
+    </label>
+  </header>
+
+  <div class="kpis" id="kpis"></div>
+
+  <div class="grid">
+    <section class="card chart" style="--c:var(--coral)"><h2>Top countries</h2><p>Number of films shot in each country</p><div id="countries">Loading…</div></section>
+    <section class="card chart" style="--c:var(--gold)"><h2>Top cities</h2><p>Towns &amp; cities by number of films · click one to see it on the map</p><div id="cities"></div></section>
+    <section class="card chart" style="--c:var(--rose)"><h2>Top locations</h2><p>Landmarks, studios, streets, castles &amp; nature (cities excluded) · click to open on the map</p><div id="locations"></div></section>
+    <section class="card chart" style="--c:var(--blue)"><h2>Top genres</h2><p>Number of films per genre (a film counts once per genre) · click to filter the map</p><div id="genres"></div></section>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let D, S;
+
+fetch('data.json').then(r => r.json()).then(d => { D = d; compute(); render(); $('n').onchange = render; })
+  .catch(() => $('countries').textContent = 'Could not load data.json — serve this folder over http (python -m http.server).');
+
+function compute() {
+  const cityCat = D.cats.indexOf('Towns & cities');
+  const byCountry = new Map(), genres = new Array(D.genres.length).fill(0);
+  const cities = [], locations = [];
+  D.places.forEach(p => {
+    const row = { label: p[0] + (p[3] ? ` (${p[3]})` : ''), name: p[0], value: p[5].length };
+    (p[4] === cityCat ? cities : locations).push(row);
+    if (p[3]) { if (!byCountry.has(p[3])) byCountry.set(p[3], new Set()); p[5].forEach(f => byCountry.get(p[3]).add(f)); }
+  });
+  D.films.forEach(f => f[2].forEach(g => genres[g]++));
+  const desc = (a, b) => b.value - a.value;
+  S = {
+    countries: [...byCountry].map(([c, set]) => ({ label: c, value: set.size })).sort(desc),
+    cities: cities.sort(desc),
+    locations: locations.sort(desc),
+    genres: D.genres.map((g, i) => ({ label: g, name: g, value: genres[i] })).sort(desc),
+    nCountries: byCountry.size, nCities: cities.length,
+  };
+}
+
+function bars(el, rows, linkKey) {
+  const max = rows[0] ? rows[0].value : 1;
+  $(el).innerHTML = rows.map(r => {
+    const lab = linkKey
+      ? `<a class="lab" title="${esc(r.label)}" href="index.html#${linkKey}=${encodeURIComponent(r.name)}">${esc(r.label)}</a>`
+      : `<span class="lab" title="${esc(r.label)}">${esc(r.label)}</span>`;
+    return `<div class="r">${lab}<span class="track"><i style="width:${(100 * r.value / max).toFixed(1)}%"></i></span><b>${r.value.toLocaleString()}</b></div>`;
+  }).join('');
+}
+
+function render() {
+  const n = +$('n').value;
+  $('kpis').innerHTML = [
+    [D.films.length, 'films'], [D.places.length, 'places'], [S.nCountries, 'countries'], [S.nCities, 'cities & towns'],
+  ].map(([v, l]) => `<div class="card kpi"><b>${v.toLocaleString()}</b><span>${l}</span></div>`).join('');
+  bars('countries', S.countries.slice(0, n));
+  bars('cities', S.cities.slice(0, n), 'place');
+  bars('locations', S.locations.slice(0, n), 'place');
+  bars('genres', S.genres.slice(0, n), 'genre');
+}
+</script>
+</body>
+</html>

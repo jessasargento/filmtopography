@@ -7,32 +7,37 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.css">
+<link rel="stylesheet" href="styles.css">
 <style>
-  :root { --accent:#e63946; --bg:#fff; --fg:#1d1d1f; --muted:#6b6b73; --line:#e3e3e8; }
-  * { box-sizing:border-box; }
-  html,body { height:100%; margin:0; font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; color:var(--fg); }
-  #map { position:absolute; inset:0; }
-  .card { background:var(--bg); border-radius:12px; box-shadow:0 2px 14px rgba(0,0,0,.25); }
+  #map { position:absolute; inset:0; background:var(--bg); }
+  /* tint the dark basemap toward pink; tweak or delete this line to taste */
+  .leaflet-tile-pane { filter: sepia(.55) hue-rotate(-35deg) saturate(1.5) brightness(.95); }
+  .leaflet-bar a { background:var(--surface); color:var(--fg); border-color:var(--line); }
+  .leaflet-bar a:hover { background:var(--surface-2); }
+  .leaflet-container .leaflet-control-attribution { background:rgba(28,16,16,.8); color:var(--muted); }
+  .leaflet-tooltip { background:var(--surface); color:var(--fg); border:1px solid var(--line); }
+  .leaflet-tooltip-top:before { border-top-color:var(--line); }
+  .marker-cluster-small { background:rgba(222,111,111,.35); } .marker-cluster-small div { background:rgba(222,111,111,.85); }
+  .marker-cluster-medium { background:rgba(242,200,121,.35); } .marker-cluster-medium div { background:rgba(242,200,121,.9); }
+  .marker-cluster-large { background:rgba(247,232,230,.35); } .marker-cluster-large div { background:rgba(247,232,230,.9); }
+  .marker-cluster div { color:#2c1919; font-weight:600; }
   #bar { position:absolute; z-index:1000; top:12px; left:56px; width:300px; padding:12px; display:flex; flex-direction:column; gap:8px; max-height:calc(100% - 24px); overflow:auto; }
   #bar h1 { font-size:16px; margin:0; }
-  input,select,button { font:inherit; padding:7px 9px; border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--fg); width:100%; }
-  button { cursor:pointer; } button:hover { background:#f4f4f6; }
   .row { display:flex; gap:8px; align-items:center; }
   #count { color:var(--muted); font-size:12px; }
-  #sugg { display:none; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
-  #sugg div { padding:6px 9px; cursor:pointer; } #sugg div:hover { background:#f4f4f6; }
-  #chip { display:none; background:var(--accent); color:#fff; border-radius:8px; padding:6px 9px; cursor:pointer; }
+  #sugg { display:none; border:1px solid var(--line); border-radius:8px; overflow:hidden; background:var(--surface-2); }
+  #sugg div { padding:6px 9px; cursor:pointer; } #sugg div:hover { background:var(--mauve); }
+  #chip { display:none; background:var(--coral); color:#2c1919; font-weight:600; border-radius:8px; padding:6px 9px; cursor:pointer; }
   #panel { position:absolute; z-index:1000; top:12px; right:12px; bottom:12px; width:340px; max-width:calc(100% - 24px); display:none; flex-direction:column; overflow:hidden; }
   #panel header { padding:12px 14px; border-bottom:1px solid var(--line); position:relative; }
   #panel h2 { margin:0 28px 2px 0; font-size:16px; }
   #panel .sub { color:var(--muted); font-size:12px; }
-  #close { position:absolute; top:8px; right:8px; width:28px; padding:2px; border:0; font-size:18px; }
+  #close { position:absolute; top:8px; right:8px; width:28px; padding:2px; border:0; font-size:18px; background:transparent; }
   #list { overflow:auto; flex:1; margin:0; padding:0; list-style:none; }
   #list li { padding:8px 14px; border-bottom:1px solid var(--line); cursor:pointer; }
-  #list li:hover { background:#f4f4f6; }
+  #list li:hover { background:var(--surface-2); }
   #list small { color:var(--muted); }
-  a { color:var(--accent); }
-  #loading { position:absolute; z-index:2000; inset:0; display:grid; place-items:center; background:#fff; font-size:16px; }
+  #loading { position:absolute; z-index:2000; inset:0; display:grid; place-items:center; background:var(--bg); font-size:16px; }
 </style>
 </head>
 <body>
@@ -41,6 +46,7 @@
 
 <div id="bar" class="card">
   <h1>🎬 Film Location Map</h1>
+  <nav class="tabs"><a class="on" href="index.html">Map</a><a href="stats.html">Synthesis</a></nav>
   <div style="position:relative">
     <input id="q" placeholder="Search film title…" autocomplete="off">
     <div id="sugg"></div>
@@ -81,8 +87,8 @@ function init(d) {
   D.cats.forEach((c, i) => $('cat').add(new Option(c, i)));
 
   map = L.map('map', { preferCanvas: true, worldCopyJump: true }).setView([30, 10], 2);
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    maxZoom: 19, attribution: '&copy; OpenStreetMap contributors &copy; CARTO'
   }).addTo(map);
   cluster = L.markerClusterGroup({ chunkedLoading: true, maxClusterRadius: 45, showCoverageOnHover: false });
   map.addLayer(cluster);
@@ -93,7 +99,13 @@ function init(d) {
   $('chip').onclick = () => { activeFilm = null; $('chip').style.display = 'none'; apply(); };
   $('close').onclick = () => $('panel').style.display = 'none';
   document.addEventListener('click', e => { if (!$('q').parentNode.contains(e.target)) $('sugg').style.display = 'none'; });
-  apply();
+  // deep links from the Synthesis page: index.html#place=Paris or #genre=Drama
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get('place')) $('place').value = h.get('place');
+  const gi = D.genres.indexOf(h.get('genre'));
+  if (gi >= 0) $('genre').value = gi;
+  const shown = apply();
+  if (h.get('place') && shown.length) map.fitBounds(L.latLngBounds(shown.map(m => m.getLatLng())), { padding: [60, 60], maxZoom: 10 });
   $('loading').remove();
 }
 
@@ -135,7 +147,7 @@ function apply() {
     const vf = visibleFilms(p);
     if (!vf.length) return;
     vf.forEach(f => films.add(f));
-    const m = L.circleMarker([p[1], p[2]], { radius: 6, color: '#fff', weight: 1, fillColor: '#e63946', fillOpacity: .9 });
+    const m = L.circleMarker([p[1], p[2]], { radius: 6, color: '#2c1919', weight: 1, fillColor: '#de6f6f', fillOpacity: .9 });
     m.on('click', () => openPlace(i));
     m.bindTooltip(esc(p[0]) + ' · ' + vf.length + ' film' + (vf.length > 1 ? 's' : ''));
     markers.push(m);
@@ -143,6 +155,7 @@ function apply() {
   cluster.clearLayers();
   cluster.addLayers(markers);
   $('count').textContent = `${markers.length.toLocaleString()} places · ${films.size.toLocaleString()} films`;
+  return markers;
 }
 
 function suggest() {
