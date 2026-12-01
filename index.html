@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Film Location Map</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.css">
+<style>
+  :root { --accent:#e63946; --bg:#fff; --fg:#1d1d1f; --muted:#6b6b73; --line:#e3e3e8; }
+  * { box-sizing:border-box; }
+  html,body { height:100%; margin:0; font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; color:var(--fg); }
+  #map { position:absolute; inset:0; }
+  .card { background:var(--bg); border-radius:12px; box-shadow:0 2px 14px rgba(0,0,0,.25); }
+  #bar { position:absolute; z-index:1000; top:12px; left:56px; width:300px; padding:12px; display:flex; flex-direction:column; gap:8px; max-height:calc(100% - 24px); overflow:auto; }
+  #bar h1 { font-size:16px; margin:0; }
+  input,select,button { font:inherit; padding:7px 9px; border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--fg); width:100%; }
+  button { cursor:pointer; } button:hover { background:#f4f4f6; }
+  .row { display:flex; gap:8px; align-items:center; }
+  #count { color:var(--muted); font-size:12px; }
+  #sugg { display:none; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  #sugg div { padding:6px 9px; cursor:pointer; } #sugg div:hover { background:#f4f4f6; }
+  #chip { display:none; background:var(--accent); color:#fff; border-radius:8px; padding:6px 9px; cursor:pointer; }
+  #panel { position:absolute; z-index:1000; top:12px; right:12px; bottom:12px; width:340px; max-width:calc(100% - 24px); display:none; flex-direction:column; overflow:hidden; }
+  #panel header { padding:12px 14px; border-bottom:1px solid var(--line); position:relative; }
+  #panel h2 { margin:0 28px 2px 0; font-size:16px; }
+  #panel .sub { color:var(--muted); font-size:12px; }
+  #close { position:absolute; top:8px; right:8px; width:28px; padding:2px; border:0; font-size:18px; }
+  #list { overflow:auto; flex:1; margin:0; padding:0; list-style:none; }
+  #list li { padding:8px 14px; border-bottom:1px solid var(--line); cursor:pointer; }
+  #list li:hover { background:#f4f4f6; }
+  #list small { color:var(--muted); }
+  a { color:var(--accent); }
+  #loading { position:absolute; z-index:2000; inset:0; display:grid; place-items:center; background:#fff; font-size:16px; }
+</style>
+</head>
+<body>
+<div id="loading">Loading film locations…</div>
+<div id="map"></div>
+
+<div id="bar" class="card">
+  <h1>🎬 Film Location Map</h1>
+  <div style="position:relative">
+    <input id="q" placeholder="Search film title…" autocomplete="off">
+    <div id="sugg"></div>
+  </div>
+  <div id="chip"></div>
+  <input id="place" placeholder="Search place, e.g. Paris">
+  <select id="genre"><option value="">All genres</option></select>
+  <select id="cat"><option value="">All location types</option></select>
+  <div class="row"><input id="y1" type="number" placeholder="From"><span>–</span><input id="y2" type="number" placeholder="To"></div>
+  <div id="count"></div>
+  <button id="reset">Reset filters</button>
+</div>
+
+<aside id="panel" class="card">
+  <header><button id="close" title="Close">×</button><h2 id="ptitle"></h2><div class="sub" id="psub"></div></header>
+  <ul id="list"></ul>
+</aside>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let D, map, cluster, ok, filmPlaces, activeFilm = null, yMin, yMax, timer;
+
+fetch('data.json').then(r => r.json()).then(init).catch(e => {
+  $('loading').textContent = 'Could not load data.json — run build_data.py and serve this folder over http (see README).';
+});
+
+function init(d) {
+  D = d;
+  filmPlaces = D.films.map(() => []);
+  D.places.forEach((p, i) => p[5].forEach(f => filmPlaces[f].push(i)));
+  const ys = D.films.map(f => f[1]).filter(y => y > 0);
+  yMin = Math.min(...ys); yMax = Math.max(...ys);
+  $('y1').value = yMin; $('y2').value = yMax;
+  D.genres.forEach((g, i) => $('genre').add(new Option(g, i)));
+  D.cats.forEach((c, i) => $('cat').add(new Option(c, i)));
+
+  map = L.map('map', { preferCanvas: true, worldCopyJump: true }).setView([30, 10], 2);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
+  }).addTo(map);
+  cluster = L.markerClusterGroup({ chunkedLoading: true, maxClusterRadius: 45, showCoverageOnHover: false });
+  map.addLayer(cluster);
+
+  ['q', 'place', 'y1', 'y2'].forEach(id => $(id).addEventListener('input', () => { if (id === 'q') suggest(); schedule(); }));
+  ['genre', 'cat'].forEach(id => $(id).addEventListener('change', apply));
+  $('reset').onclick = reset;
+  $('chip').onclick = () => { activeFilm = null; $('chip').style.display = 'none'; apply(); };
+  $('close').onclick = () => $('panel').style.display = 'none';
+  document.addEventListener('click', e => { if (!$('q').parentNode.contains(e.target)) $('sugg').style.display = 'none'; });
+  apply();
+  $('loading').remove();
+}
+
+const schedule = () => { clearTimeout(timer); timer = setTimeout(apply, 250); };
+
+function reset() {
+  ['q', 'place'].forEach(id => $(id).value = '');
+  $('genre').value = ''; $('cat').value = '';
+  $('y1').value = yMin; $('y2').value = yMax;
+  activeFilm = null; $('chip').style.display = 'none';
+  apply();
+}
+
+function computeOk() {
+  const q = $('q').value.trim().toLowerCase();
+  const g = $('genre').value === '' ? -1 : +$('genre').value;
+  const y1 = +$('y1').value || yMin, y2 = +$('y2').value || yMax;
+  const yDefault = y1 <= yMin && y2 >= yMax;
+  ok = new Uint8Array(D.films.length);
+  D.films.forEach((f, i) => {
+    if (activeFilm !== null) { ok[i] = i === activeFilm; return; }
+    if (q && !f[0].toLowerCase().includes(q)) return;
+    if (g >= 0 && !f[2].includes(g)) return;
+    if (f[1] === 0 ? !yDefault : (f[1] < y1 || f[1] > y2)) return;
+    ok[i] = 1;
+  });
+}
+
+const visibleFilms = p => p[5].filter(f => ok[f]);
+
+function apply() {
+  computeOk();
+  const pq = $('place').value.trim().toLowerCase();
+  const cat = $('cat').value === '' ? -1 : +$('cat').value;
+  const markers = []; const films = new Set();
+  D.places.forEach((p, i) => {
+    if (pq && !p[0].toLowerCase().includes(pq)) return;
+    if (cat >= 0 && p[4] !== cat) return;
+    const vf = visibleFilms(p);
+    if (!vf.length) return;
+    vf.forEach(f => films.add(f));
+    const m = L.circleMarker([p[1], p[2]], { radius: 6, color: '#fff', weight: 1, fillColor: '#e63946', fillOpacity: .9 });
+    m.on('click', () => openPlace(i));
+    m.bindTooltip(esc(p[0]) + ' · ' + vf.length + ' film' + (vf.length > 1 ? 's' : ''));
+    markers.push(m);
+  });
+  cluster.clearLayers();
+  cluster.addLayers(markers);
+  $('count').textContent = `${markers.length.toLocaleString()} places · ${films.size.toLocaleString()} films`;
+}
+
+function suggest() {
+  const q = $('q').value.trim().toLowerCase(); const box = $('sugg');
+  if (q.length < 2) { box.style.display = 'none'; return; }
+  const hits = [];
+  for (let i = 0; i < D.films.length && hits.length < 8; i++)
+    if (D.films[i][0].toLowerCase().includes(q)) hits.push(i);
+  box.innerHTML = hits.map(i => `<div data-i="${i}">${esc(D.films[i][0])} <small>${D.films[i][1] || ''}</small></div>`).join('');
+  box.style.display = hits.length ? 'block' : 'none';
+  box.querySelectorAll('div').forEach(el => el.onclick = () => { box.style.display = 'none'; selectFilm(+el.dataset.i); });
+}
+
+function filmLine(f) {
+  const x = D.films[f];
+  return `<li data-f="${f}"><b>${esc(x[0])}</b> <small>${x[1] || ''}</small></li>`;
+}
+
+function openPlace(i) {
+  const p = D.places[i];
+  const vf = visibleFilms(p).sort((a, b) => D.films[b][1] - D.films[a][1]);
+  $('ptitle').textContent = p[0];
+  $('psub').textContent = [p[3], D.cats[p[4]], vf.length + ' film' + (vf.length > 1 ? 's' : '')].filter(Boolean).join(' · ');
+  $('list').innerHTML = vf.map(filmLine).join('');
+  $('list').querySelectorAll('li').forEach(li => li.onclick = () => selectFilm(+li.dataset.f));
+  $('panel').style.display = 'flex';
+}
+
+function selectFilm(f) {
+  activeFilm = f;
+  const x = D.films[f];
+  $('chip').textContent = `Showing: ${x[0]} ✕`; $('chip').style.display = 'block';
+  apply();
+  const ps = filmPlaces[f].map(i => D.places[i]);
+  if (ps.length) map.fitBounds(L.latLngBounds(ps.map(p => [p[1], p[2]])), { maxZoom: 8, padding: [60, 60] });
+  const wiki = x[3] ? (x[3].startsWith('http') ? x[3] : 'https://en.wikipedia.org/wiki/' + x[3]) : '';
+  $('ptitle').textContent = x[0] + (x[1] ? ` (${x[1]})` : '');
+  $('psub').innerHTML = [x[2].map(g => D.genres[g]).join(', '), wiki && `<a href="${esc(wiki)}" target="_blank" rel="noopener">Wikipedia</a>`, ps.length + ' location' + (ps.length > 1 ? 's' : '')].filter(Boolean).join(' · ');
+  $('list').innerHTML = filmPlaces[f].map(i => `<li data-p="${i}"><b>${esc(D.places[i][0])}</b> <small>${esc(D.places[i][3])}</small></li>`).join('');
+  $('list').querySelectorAll('li').forEach(li => li.onclick = () => { const p = D.places[+li.dataset.p]; map.setView([p[1], p[2]], 12); });
+  $('panel').style.display = 'flex';
+}
+</script>
+</body>
+</html>
