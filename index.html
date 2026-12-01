@@ -33,6 +33,9 @@
   #panel h2 { margin:0 28px 2px 0; font-size:16px; }
   #panel .sub { color:var(--muted); font-size:12px; }
   #close { position:absolute; top:8px; right:8px; width:28px; padding:2px; border:0; font-size:18px; background:transparent; }
+  #poster { display:none; padding:12px 14px 0; text-align:center; }
+  #poster img { max-width:100%; max-height:280px; border-radius:8px; box-shadow:0 4px 16px rgba(0,0,0,.5); border:1px solid var(--line); }
+  #poster small { display:block; margin-top:4px; color:var(--muted); font-size:11px; }
   #list { overflow:auto; flex:1; margin:0; padding:0; list-style:none; }
   #list li { padding:8px 14px; border-bottom:1px solid var(--line); cursor:pointer; }
   #list li:hover { background:var(--surface-2); }
@@ -62,6 +65,7 @@
 
 <aside id="panel" class="card">
   <header><button id="close" title="Close">×</button><h2 id="ptitle"></h2><div class="sub" id="psub"></div></header>
+  <div id="poster"></div>
   <ul id="list"></ul>
 </aside>
 
@@ -176,6 +180,7 @@ function filmLine(f) {
 
 function openPlace(i) {
   const p = D.places[i];
+  $('poster').style.display = 'none';
   const vf = visibleFilms(p).sort((a, b) => D.films[b][1] - D.films[a][1]);
   $('ptitle').textContent = p[0];
   $('psub').textContent = [p[3], D.cats[p[4]], vf.length + ' film' + (vf.length > 1 ? 's' : '')].filter(Boolean).join(' · ');
@@ -197,6 +202,25 @@ function selectFilm(f) {
   $('list').innerHTML = filmPlaces[f].map(i => `<li data-p="${i}"><b>${esc(D.places[i][0])}</b> <small>${esc(D.places[i][3])}</small></li>`).join('');
   $('list').querySelectorAll('li').forEach(li => li.onclick = () => { const p = D.places[+li.dataset.p]; map.setView([p[1], p[2]], 12); });
   $('panel').style.display = 'flex';
+  showPoster(f, x[3], wiki);
+}
+
+// Poster = lead image of the film's Wikipedia page, fetched on click and cached.
+const posters = new Map();
+function showPoster(f, slug, wiki) {
+  const box = $('poster'); box.style.display = 'none'; box.innerHTML = '';
+  if (!slug || slug.startsWith('http')) return;
+  const draw = url => {
+    if (activeFilm !== f || !url) return;   // user already moved on, or no image
+    box.innerHTML = `<a href="${esc(wiki)}" target="_blank" rel="noopener"><img src="${esc(url)}" alt="Film poster"></a><small>Image via Wikipedia</small>`;
+    box.style.display = 'block';
+  };
+  if (posters.has(f)) return draw(posters.get(f));
+  let title = slug; try { title = decodeURIComponent(slug); } catch (e) {}
+  fetch('https://en.wikipedia.org/api/rest_v1/page/summary/' + encodeURIComponent(title))
+    .then(r => r.ok ? r.json() : null)
+    .then(j => { const u = j && j.thumbnail ? j.thumbnail.source : ''; posters.set(f, u); draw(u); })
+    .catch(() => {});
 }
 </script>
 </body>
