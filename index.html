@@ -10,8 +10,8 @@
 <link rel="stylesheet" href="styles.css">
 <style>
   #map { position:absolute; inset:0; background:var(--bg); }
-  /* tint the dark basemap toward pink; tweak or delete this line to taste */
-  .leaflet-tile-pane { filter: sepia(.55) hue-rotate(-35deg) saturate(1.5) brightness(.95); }
+  /* OSM tiles are light, so invert them to dark, strip colour, then tint pink. Tweak the numbers to taste. */
+  .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) grayscale(1) brightness(.85) contrast(.95) sepia(.6) hue-rotate(-35deg) saturate(1.7); }
   .leaflet-bar a { background:var(--surface); color:var(--fg); border-color:var(--line); }
   .leaflet-bar a:hover { background:var(--surface-2); }
   .leaflet-container .leaflet-control-attribution { background:rgba(28,16,16,.8); color:var(--muted); }
@@ -87,8 +87,8 @@ function init(d) {
   D.cats.forEach((c, i) => $('cat').add(new Option(c, i)));
 
   map = L.map('map', { preferCanvas: true, worldCopyJump: true }).setView([30, 10], 2);
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-    maxZoom: 19, attribution: '&copy; OpenStreetMap contributors &copy; CARTO'
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
   }).addTo(map);
   cluster = L.markerClusterGroup({ chunkedLoading: true, maxClusterRadius: 45, showCoverageOnHover: false });
   map.addLayer(cluster);
