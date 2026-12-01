@@ -46,6 +46,10 @@
   .hint { color:var(--muted); padding:36px 12px; text-align:center; }
   #xnote { color:var(--muted); font-size:12px; margin-top:6px; }
   #tip { position:fixed; z-index:50; display:none; pointer-events:none; background:var(--surface-2); border:1px solid var(--line); padding:5px 9px; border-radius:8px; font-size:12px; }
+
+  .gcard { border-top:1px solid var(--line); margin-top:20px; padding-top:14px; }
+  .gcard h3 { font-size:15px; margin:0; } .gdesc { margin:3px 0 8px; color:var(--muted); font-size:12px; }
+  .gchart { overflow-x:auto; margin-top:10px; background:#2c1919; border-radius:8px; }
 </style>
 </head>
 <body>
@@ -97,6 +101,11 @@
     <div class="sec"><span id="xnote"></span>
       <span class="xbtns" style="margin-left:auto"><button id="xsvg">Download SVG</button><button id="xpng">Download PNG</button></span></div>
   </section>
+  <section class="card explorer" id="gallery">
+    <h2>Matplotlib-style chart gallery</h2>
+    <p>Nine charts modelled on the matplotlib gallery examples, drawn from your film data. Each has its own controls, hover tooltips and SVG / PNG download.</p>
+    <div id="gal"></div>
+  </section>
   <div id="tip"></div>
 </main>
 
@@ -105,7 +114,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let D, S;
 
-fetch('data.json').then(r => r.json()).then(d => { D = d; compute(); render(); $('n').onchange = render; explorerInit(); })
+fetch('data.json').then(r => r.json()).then(d => { D = d; compute(); render(); $('n').onchange = render; explorerInit(); galleryInit(); })
   .catch(() => $('countries').textContent = 'Could not load data.json — serve this folder over http (python -m http.server).');
 
 function compute() {
@@ -416,6 +425,358 @@ function heatmap(rows, gens, o) {
     s += `<text x="${bx + 22}" y="${MT + bh - t * bh + 4}" fill="#c49a9a">${o.val === 'pct' ? Math.round(v) + '%' : nf(v)}</text>`;
   }
   return wrap(W, H, s);
+}
+
+/* ======================= Matplotlib-style gallery ======================= */
+const OPT_GRP = [['places', 'Places (all types)'], ['cities', 'Cities & towns only'], ['countries', 'Countries']];
+const GEN = () => D.genres.map((g, i) => [String(i), g]);
+const CMS = {
+  viridis: ['#440154', '#414487', '#2a788e', '#22a884', '#7ad151', '#fde725'],
+  ylorrd: ['#ffffcc', '#ffeda0', '#fed976', '#feb24c', '#fd8d3c', '#fc4e2a', '#e31a1c', '#bd0026', '#800026'],
+  theme: ['#34211f', '#834345', '#de6f6f', '#f2c879', '#fff3d6'],
+};
+const hexRGB = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+function cmRGB(name, t) {
+  const st = CMS[name], k = Math.max(0, Math.min(1, t)) * (st.length - 1), i = Math.min(Math.floor(k), st.length - 2), u = k - i;
+  const a = hexRGB(st[i]), b = hexRGB(st[i + 1]);
+  return [0, 1, 2].map(j => Math.round(a[j] + (b[j] - a[j]) * u));
+}
+const cm = (name, t) => `rgb(${cmRGB(name, t).join(',')})`;
+const bright = rgb => (.299 * rgb[0] + .587 * rgb[1] + .114 * rgb[2]) > 150;
+const topG = (grp, n) => (gcache['_top' + grp] || (gcache['_top' + grp] = groups(grp).slice().sort((a, b) => b.n - a.n))).slice(0, n);
+const yrs = g => g._y || (g._y = g.films.map(f => D.films[f][1]).filter(y => y > 0));
+const median = a => { if (!a.length) return 0; const s = a.slice().sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+function latOf(g, grp) {
+  if (grp !== 'countries') return D.places[+g.key][1];
+  if (!gcache._clat) {
+    const m = {}; D.places.forEach(p => { if (p[3]) (m[p[3]] = m[p[3]] || []).push(p[1]); });
+    gcache._clat = Object.fromEntries(Object.entries(m).map(([k, a]) => [k, a.reduce((x, y) => x + y, 0) / a.length]));
+  }
+  return gcache._clat[g.key] || 0;
+}
+function placesPerCountry() {
+  if (!gcache._cp) { const m = {}; D.places.forEach(p => { if (p[3]) m[p[3]] = (m[p[3]] || 0) + 1; }); gcache._cp = m; }
+  return gcache._cp;
+}
+function yearStats() {
+  if (gcache._ys) return gcache._ys;
+  const fp = D.films.map(() => []); D.places.forEach((p, i) => p[5].forEach(f => fp[f].push(i)));
+  const m = new Map();
+  D.films.forEach((x, f) => {
+    const y = x[1]; if (y <= 0) return;
+    let r = m.get(y); if (!r) m.set(y, r = { films: 0, pl: new Set(), co: new Set() });
+    r.films++; fp[f].forEach(i => { r.pl.add(i); const c = D.places[i][3]; if (c) r.co.add(c); });
+  });
+  return gcache._ys = [...m.entries()].sort((a, b) => a[0] - b[0]).map(([y, r]) => ({ y, films: r.films, places: r.pl.size, countries: r.co.size }));
+}
+function genreMatrix() {
+  if (gcache._gm) return gcache._gm;
+  const order = D.genres.map((_, i) => i).sort((a, b) => X.gtot[b] - X.gtot[a]), pos = new Map(order.map((g, i) => [g, i])), n = order.length;
+  const M = Array.from({ length: n }, () => new Array(n).fill(0));
+  D.films.forEach(f => { const ix = f[2].map(g => pos.get(g)); ix.forEach(a => ix.forEach(b => M[a][b]++)); });
+  return gcache._gm = { order, labels: order.map(i => D.genres[i]), M };
+}
+
+/* axes + scales */
+function linTicks(lo, hi, target = 6) {
+  const raw = (hi - lo) / target || 1, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= raw), t = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) t.push(+v.toFixed(6));
+  return t;
+}
+function mkScale(lo, hi, a, b, log) {
+  const f = log ? Math.log10 : (v => v), l = f(lo), h = f(hi);
+  return v => a + (b - a) * (f(log ? Math.max(v, lo) : v) - l) / ((h - l) || 1);
+}
+function niceRange(min, max, log) {
+  if (log) return [10 ** Math.floor(Math.log10(Math.max(min, 1))), 10 ** Math.ceil(Math.log10(Math.max(max, 1.0001)))];
+  const pad = (max - min) * .06 || 1; return [min - pad, max + pad];
+}
+function tickList(lo, hi, log) {
+  if (log) { const t = []; for (let v = lo; v <= hi * 1.0001; v *= 10) t.push(v); return t; }
+  return linTicks(lo, hi);
+}
+const frm = (W, H, rm = 20) => ({ ML: 70, MT: 14, PW: W - 70 - rm, PH: H - 14 - 58 });
+function axes(F, xs, ys, xr, yr, xlog, ylog, xlab, ylab, xfmt = nf, yfmt = nf) {
+  let s = `<rect x="${F.ML}" y="${F.MT}" width="${F.PW}" height="${F.PH}" fill="#241414" stroke="#582c2f"/>`;
+  tickList(xr[0], xr[1], xlog).forEach(v => { const x = xs(v); s += `<line x1="${x}" x2="${x}" y1="${F.MT}" y2="${F.MT + F.PH}" stroke="#582c2f" opacity=".6"/><text x="${x}" y="${F.MT + F.PH + 16}" text-anchor="middle" fill="#c49a9a">${xfmt(v)}</text>`; });
+  tickList(yr[0], yr[1], ylog).forEach(v => { const y = ys(v); s += `<line x1="${F.ML}" x2="${F.ML + F.PW}" y1="${y}" y2="${y}" stroke="#582c2f" opacity=".6"/><text x="${F.ML - 8}" y="${y + 4}" text-anchor="end" fill="#c49a9a">${yfmt(v)}</text>`; });
+  return s + `<text x="${F.ML + F.PW / 2}" y="${F.MT + F.PH + 42}" text-anchor="middle" fill="#c49a9a">${esc(xlab)}</text><text transform="translate(16,${F.MT + F.PH / 2}) rotate(-90)" text-anchor="middle" fill="#c49a9a">${esc(ylab)}</text>`;
+}
+function colorbar(id, cmap, x, y, w, h, ticks, title) {
+  const stops = Array.from({ length: 24 }, (_, i) => `<stop offset="${i / 23}" stop-color="${cm(cmap, i / 23)}"/>`).join('');
+  return `<defs><linearGradient id="${id}" x1="0" y1="1" x2="0" y2="0">${stops}</linearGradient></defs><rect x="${x}" y="${y}" width="${w}" height="${h}" fill="url(#${id})" stroke="#582c2f"/>` +
+    ticks.map(k => `<line x1="${x + w}" x2="${x + w + 4}" y1="${y + h - k.t * h}" y2="${y + h - k.t * h}" stroke="#c49a9a"/><text x="${x + w + 8}" y="${y + h - k.t * h + 4}" fill="#c49a9a">${esc(k.l)}</text>`).join('') +
+    (title ? `<text x="${x}" y="${y - 8}" fill="#f7e8e6">${esc(title)}</text>` : '');
+}
+const linCb = (lo, hi, fmt) => [0, 1, 2, 3, 4].map(k => ({ t: k / 4, l: fmt(lo + (hi - lo) * k / 4) }));
+const dot = (x, y, r, fill, tip, op = .7) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" fill-opacity="${op}" stroke="#1c1010" stroke-width=".8" data-tip="${esc(tip)}"/>`;
+const GW0 = 980;
+
+/* heat grid shared by charts 5 and 8 */
+function heatGrid(F) {
+  const { rl, cl, cs, ML, MT, val, tf, cmap, labels, tip } = F; let s = '';
+  rl.forEach((r, a) => {
+    s += `<text x="${ML - 8}" y="${MT + a * cs + cs / 2 + 4}" text-anchor="end" fill="#f7e8e6">${esc(cut(r, 26))}</text>`;
+    cl.forEach((c, b) => {
+      const v = val(a, b), x = ML + b * cs, y = MT + a * cs;
+      if (v === null) { s += `<rect x="${x}" y="${y}" width="${cs}" height="${cs}" fill="#241414" stroke="#2c1919" stroke-width="1.5"/>`; return; }
+      const rgb = cmRGB(cmap, tf(v));
+      s += `<rect x="${x}" y="${y}" width="${cs}" height="${cs}" fill="rgb(${rgb})" stroke="#2c1919" stroke-width="1.5" data-tip="${esc(tip(a, b, v))}"/>`;
+      if (labels && cs >= 26) s += `<text x="${x + cs / 2}" y="${y + cs / 2 + 4}" text-anchor="middle" font-size="${cs >= 34 ? 11 : 9}" fill="${bright(rgb) ? '#2c1919' : '#f7e8e6'}" pointer-events="none">${nf(v)}</text>`;
+    });
+  });
+  cl.forEach((c, b) => { s += `<text transform="translate(${ML + b * cs + cs / 2 + 4},${MT + rl.length * cs + 12}) rotate(-55)" text-anchor="end" fill="#f7e8e6">${esc(cut(c, 20))}</text>`; });
+  return s;
+}
+
+/* ---------- 1. Discrete distribution as horizontal bar chart ---------- */
+function g1(o) {
+  const rows = topG(o.grp, +o.n).filter(g => yrs(g).length), L = +o.lump;
+  let yMax = 0; rows.forEach(g => yrs(g).forEach(y => { if (y > yMax) yMax = y; }));
+  const dec = Math.max(0, Math.floor((yMax - L) / 10) + 1);
+  const bins = ['Before ' + L, ...Array.from({ length: dec }, (_, i) => (L + 10 * i) + 's')];
+  const cnt = rows.map(g => { const c = new Array(bins.length).fill(0); yrs(g).forEach(y => c[y < L ? 0 : 1 + Math.floor((y - L) / 10)]++); return c; });
+  const ML = lw(rows), MT = 46, RH = 36, PW = GW0 - ML - 20, H = MT + rows.length * RH + 16;
+  const col = k => cmRGB('viridis', k / Math.max(1, bins.length - 1));
+  let s = '', lx = ML;
+  bins.forEach((b, k) => { s += `<rect x="${lx}" y="14" width="14" height="14" rx="2" fill="rgb(${col(k)})"/><text x="${lx + 19}" y="25" fill="#f7e8e6">${esc(b)}</text>`; lx += 19 + b.length * 6.8 + 16; });
+  rows.forEach((g, i) => {
+    const tot = cnt[i].reduce((a, b) => a + b, 0), y = MT + i * RH + 5, h = RH - 10; let acc = 0;
+    s += `<text x="${ML - 10}" y="${y + h / 2 + 4}" text-anchor="end" fill="#f7e8e6">${esc(cut(g.label))}</text>`;
+    cnt[i].forEach((c, k) => {
+      const w = PW * c / tot, x = ML + PW * acc / tot; acc += c;
+      if (w <= 0) return;
+      s += `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="rgb(${col(k)})" stroke="#2c1919" stroke-width=".8" data-tip="${esc(g.label)} · ${esc(bins[k])}: ${full(c)} films (${(100 * c / tot).toFixed(1)}%)"/>`;
+      if (o.lab && w > 34) s += `<text x="${x + w / 2}" y="${y + h / 2 + 4}" text-anchor="middle" font-size="11" fill="${bright(col(k)) ? '#2c1919' : '#f7e8e6'}" pointer-events="none">${Math.round(100 * c / tot)}</text>`;
+    });
+  });
+  return { svg: wrap(GW0, H, s), note: 'Bars show the % of each location’s films (with a known year) per decade.' };
+}
+
+/* ---------- 2. Scatter demo2: varying colour and size ---------- */
+function g2(o) {
+  const gi = +o.gen, rows = topG(o.grp, +o.n), xlog = o.xs === 'log';
+  const pts = rows.map(g => { const c = gcounts(g); return { g, x: g.n, y: median(yrs(g)), sz: c.filter(v => v > 0).length, col: c[gi] / g.n }; }).filter(p => p.y > 0);
+  const W = GW0, H = 540, F = frm(W, H, 190);
+  const xr = niceRange(Math.min(...pts.map(p => p.x)), Math.max(...pts.map(p => p.x)), xlog), yr = niceRange(Math.min(...pts.map(p => p.y)), Math.max(...pts.map(p => p.y)), false);
+  const xs = mkScale(xr[0], xr[1], F.ML, F.ML + F.PW, xlog), ys = mkScale(yr[0], yr[1], F.MT + F.PH, F.MT, false);
+  const maxC = Math.max(...pts.map(p => p.col)) || 1, maxS = Math.max(...pts.map(p => p.sz));
+  const rr = v => 3 + 11 * Math.sqrt(v / maxS);
+  let s = axes(F, xs, ys, xr, yr, xlog, false, 'Number of films' + (xlog ? ' (log scale)' : ''), 'Median film year', nf, v => String(Math.round(v)));
+  pts.slice().sort((a, b) => b.sz - a.sz).forEach(p => s += dot(xs(p.x), ys(p.y), rr(p.sz), cm('viridis', p.col / maxC), `${p.g.label}: ${full(p.x)} films · median year ${Math.round(p.y)} · ${p.sz} genres · ${(100 * p.col).toFixed(0)}% ${D.genres[gi]}`));
+  const bx = W - 150;
+  s += colorbar('g2cb', 'viridis', bx, F.MT + 24, 14, 200, linCb(0, maxC * 100, v => Math.round(v) + '%'), '% ' + D.genres[gi]);
+  s += `<text x="${bx}" y="${F.MT + 280}" fill="#f7e8e6">Size = genres</text>`;
+  [1, Math.ceil(maxS / 2), maxS].forEach((v, i) => { s += `<circle cx="${bx + 14}" cy="${F.MT + 306 + i * 32}" r="${rr(v)}" fill="none" stroke="#c49a9a"/><text x="${bx + 36}" y="${F.MT + 310 + i * 32}" fill="#c49a9a">${v}</text>`; });
+  return { svg: wrap(W, H, s), note: `${pts.length} locations. Colour = share of ${D.genres[gi]} films, size = number of different genres.` };
+}
+
+/* ---------- 3. Multivariate marker plot (smiley glyphs) ---------- */
+function g3(o) {
+  const gx = +o.gx, gy = +o.gy, rows = topG(o.grp, +o.n);
+  const pts = rows.map(g => { const c = gcounts(g); return { g, x: 100 * c[gx] / g.n, y: 100 * c[gy] / g.n, med: median(yrs(g)), lat: latOf(g, o.grp) }; }).filter(p => p.med > 0);
+  const W = GW0, H = 560, F = frm(W, H, 190);
+  const xr = niceRange(0, Math.max(...pts.map(p => p.x)), false), yr = niceRange(0, Math.max(...pts.map(p => p.y)), false);
+  xr[0] = Math.max(0, xr[0]); yr[0] = Math.max(0, yr[0]);
+  const xs = mkScale(xr[0], xr[1], F.ML, F.ML + F.PW, false), ys = mkScale(yr[0], yr[1], F.MT + F.PH, F.MT, false);
+  const medLo = Math.min(...pts.map(p => p.med)), medHi = Math.max(...pts.map(p => p.med)), maxN = Math.max(...pts.map(p => p.g.n));
+  let s = axes(F, xs, ys, xr, yr, false, false, '% ' + D.genres[gx] + ' films', '% ' + D.genres[gy] + ' films', v => Math.round(v) + '%', v => Math.round(v) + '%');
+  pts.slice().sort((a, b) => b.g.n - a.g.n).forEach(p => {
+    const r = 6 + 11 * Math.sqrt(p.g.n / maxN), rgb = cm('viridis', (p.med - medLo) / ((medHi - medLo) || 1));
+    s += `<g transform="translate(${xs(p.x)},${ys(p.y)}) rotate(${p.lat}) scale(${r / 10})" data-tip="${esc(`${p.g.label}: ${full(p.g.n)} films · median year ${Math.round(p.med)} · latitude ${p.lat.toFixed(0)}° · ${p.x.toFixed(0)}% ${D.genres[gx]}, ${p.y.toFixed(0)}% ${D.genres[gy]}`)}"><circle r="10" fill="${rgb}" fill-opacity=".92" stroke="#1c1010" stroke-width="1"/><circle cx="-3.5" cy="-3" r="1.5" fill="#1c1010"/><circle cx="3.5" cy="-3" r="1.5" fill="#1c1010"/><path d="M-5 3 Q0 9 5 3" stroke="#1c1010" stroke-width="1.5" fill="none" stroke-linecap="round"/></g>`;
+  });
+  const bx = W - 150;
+  s += colorbar('g3cb', 'viridis', bx, F.MT + 24, 14, 200, linCb(medLo, medHi, v => String(Math.round(v))), 'Median year');
+  s += `<text x="${bx}" y="${F.MT + 280}" fill="#c49a9a">Size = number of films</text><text x="${bx}" y="${F.MT + 300}" fill="#c49a9a">Tilt = latitude</text>`;
+  return { svg: wrap(W, H, s), note: `${pts.length} locations: position = genre mix, size = films, tilt = latitude, colour = median year.` };
+}
+
+/* ---------- 4. Scatter with a legend (3 versions, by country) ---------- */
+function g4(o) {
+  const rows = topG('countries', +o.n), cp = placesPerCountry(), v = o.ver;
+  const pts = rows.map((g, i) => {
+    const c = gcounts(g), y = yrs(g); let dom = 0; c.forEach((x, k) => { if (x > c[dom]) dom = k; });
+    return { g, i, x: g.n, y: cp[g.key] || 1, dom, med: median(y), rec: y.length ? y.filter(t => t >= 2000).length / y.length : 0 };
+  });
+  const W = GW0, H = 540, F = frm(W, H, 200);
+  const xr = niceRange(Math.min(...pts.map(p => p.x)), Math.max(...pts.map(p => p.x)), true), yr = niceRange(Math.min(...pts.map(p => p.y)), Math.max(...pts.map(p => p.y)), true);
+  const xs = mkScale(xr[0], xr[1], F.ML, F.ML + F.PW, true), ys = mkScale(yr[0], yr[1], F.MT + F.PH, F.MT, true);
+  let s = axes(F, xs, ys, xr, yr, true, true, 'Number of films (log)', 'Number of different places (log)');
+  const recMax = Math.max(...pts.map(p => p.rec)) || 1, medLo = Math.min(...pts.map(p => p.med).filter(Boolean)), medHi = Math.max(...pts.map(p => p.med));
+  const rec2r = t => 3 + 12 * t / recMax;
+  pts.slice().reverse().forEach(p => {
+    const tip = `${p.g.label}: ${full(p.x)} films · ${p.y} places · top genre ${D.genres[p.dom]} · ${(100 * p.rec).toFixed(0)}% since 2000 · median year ${Math.round(p.med)}`;
+    s += v === 'a' ? dot(xs(p.x), ys(p.y), 6.5, gcol(p.dom), tip, .85) : v === 'b' ? dot(xs(p.x), ys(p.y), rec2r(p.rec), '#de6f6f', tip, .6) : dot(xs(p.x), ys(p.y), 6.5, cm('viridis', (p.med - medLo) / ((medHi - medLo) || 1)), tip, .9);
+  });
+  pts.slice(0, 6).forEach(p => { s += `<text x="${xs(p.x) + 9}" y="${ys(p.y) + 4}" font-size="11" fill="#f7e8e6" pointer-events="none">${esc(p.g.label)}</text>`; });
+  const bx = W - 180;
+  if (v === 'a') {
+    const used = [...new Set(pts.map(p => p.dom))].sort((a, b) => X.gtot[b] - X.gtot[a]);
+    s += `<text x="${bx}" y="${F.MT + 16}" fill="#f7e8e6">Most common genre</text>` + legend(used, bx, F.MT + 28);
+  } else if (v === 'b') {
+    s += `<text x="${bx}" y="${F.MT + 16}" fill="#f7e8e6">Share of films since 2000</text>`;
+    [0, 1, 2, 3].forEach(i => { const t = recMax * (i + 1) / 4; s += `<circle cx="${bx + 14}" cy="${F.MT + 46 + i * 34}" r="${rec2r(t)}" fill="#de6f6f" fill-opacity=".6" stroke="#1c1010"/><text x="${bx + 38}" y="${F.MT + 50 + i * 34}" fill="#c49a9a">${Math.round(100 * t)}%</text>`; });
+  } else s += colorbar('g4cb', 'viridis', bx, F.MT + 24, 14, 220, linCb(medLo, medHi, t => String(Math.round(t))), 'Median film year');
+  return { svg: wrap(W, H, s), note: `${pts.length} countries. Version ${v === 'a' ? '1: colour groups + legend' : v === 'b' ? '2: size legend' : '3: colour bar'}.` };
+}
+
+/* ---------- 5. Colormap normalisation (SymLogNorm) ---------- */
+function g5(o) {
+  const { labels, M } = genreMatrix(), n = labels.length, lt = +o.lt;
+  const val = (a, b) => (a === b && !o.diag) ? null : M[a][b];
+  let max = 0; for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) { const v = val(a, b); if (v !== null) max = Math.max(max, v); }
+  const nrm = { linear: v => v, log: v => Math.log10(1 + v), symlog: v => v <= lt ? v / lt : 1 + Math.log10(v / lt) }[o.norm];
+  const tf = v => nrm(v) / nrm(max);
+  const cs = 34, ML = 112, MT = 10, GW = cs * n, W = ML + GW + 160, H = MT + GW + 110;
+  let s = heatGrid({ rl: labels, cl: labels, cs, ML, MT, val, tf, cmap: o.cmap, labels: o.nums, tip: (a, b, v) => `${labels[a]} + ${labels[b]}: ${full(v)} films` });
+  const ticks = o.norm === 'linear' ? linCb(0, max, nf) : [1, 10, 100, 1000, 10000].filter(v => v <= max).map(v => ({ t: tf(v), l: nf(v) }));
+  s += colorbar('g5cb', o.cmap, ML + GW + 36, MT + 20, 16, Math.min(GW - 20, 300), ticks, 'Films');
+  return { svg: wrap(W, H, s), note: o.norm === 'symlog' ? `Linear below ${lt} films, logarithmic above.` : o.norm === 'log' ? 'Logarithmic colour scale, log10(1 + films).' : 'Linear colour scale: the biggest pairs dominate.' };
+}
+
+/* ---------- 6. Polar scatter ---------- */
+function g6(o) {
+  const y0 = +o.y0, bs = +o.bs, ys = yearStats(), y1 = ys[ys.length - 1].y;
+  const order = D.genres.map((_, i) => i).sort((a, b) => X.gtot[b] - X.gtot[a]), pos = new Map(order.map((g, i) => [g, i])), n = order.length;
+  const cnt = new Map();
+  D.films.forEach(f => { if (f[1] < y0) return; const b = Math.floor((f[1] - y0) / bs); f[2].forEach(g => { const k = pos.get(g) * 1000 + b; cnt.set(k, (cnt.get(k) || 0) + 1); }); });
+  const maxC = Math.max(...cnt.values()), W = GW0, H = 760, cx = 400, cy = 380, R = 300, R0 = 24;
+  const rad = y => R0 + (R - R0) * (y - y0) / ((y1 - y0) || 1), ang = k => -Math.PI / 2 + 2 * Math.PI * k / n;
+  let s = '';
+  linTicks(y0, y1, 5).forEach(y => { s += `<circle cx="${cx}" cy="${cy}" r="${rad(y)}" fill="none" stroke="#582c2f" opacity=".8"/><text x="${cx + 4}" y="${cy - rad(y) - 3}" font-size="10" fill="#c49a9a">${y}</text>`; });
+  order.forEach((g, k) => {
+    const a = ang(k), lx = cx + (R + 16) * Math.cos(a), ly = cy + (R + 16) * Math.sin(a), c = Math.cos(a);
+    s += `<line x1="${cx}" y1="${cy}" x2="${cx + R * Math.cos(a)}" y2="${cy + R * Math.sin(a)}" stroke="#582c2f" opacity=".7"/><text x="${lx}" y="${ly + 4}" text-anchor="${Math.abs(c) < .2 ? 'middle' : c > 0 ? 'start' : 'end'}" fill="${gcol(g)}">${esc(D.genres[g])}</text>`;
+  });
+  [...cnt].forEach(([k, c]) => {
+    const gk = Math.floor(k / 1000), b = k % 1000, yc = y0 + (b + .5) * bs, a = ang(gk), r = rad(yc);
+    s += dot(cx + r * Math.cos(a), cy + r * Math.sin(a), 2.5 + 9 * Math.sqrt(c / maxC), gcol(order[gk]), `${D.genres[order[gk]]} · ${y0 + b * bs}–${y0 + (b + 1) * bs - 1}: ${full(c)} films`, .75);
+  });
+  s += `<text x="${W - 250}" y="60" fill="#f7e8e6">Angle = genre</text><text x="${W - 250}" y="80" fill="#c49a9a">Distance from centre = year</text><text x="${W - 250}" y="100" fill="#c49a9a">Dot size = number of films</text><text x="${W - 250}" y="120" fill="#c49a9a">Colour = genre</text>`;
+  return { svg: wrap(W, H, s), note: `Films from ${y0} to ${y1}, grouped into ${bs}-year bins.` };
+}
+
+/* ---------- 7. Scatter plot: per year ---------- */
+function g7(o) {
+  const log = o.ylog === 'log', key = o.m, rows = yearStats().filter(r => r.y >= +o.from && r[key] > 0);
+  const W = GW0, H = 500, F = frm(W, H, 24);
+  const xr = niceRange(rows[0].y, rows[rows.length - 1].y, false), yr = niceRange(log ? Math.min(...rows.map(r => r[key])) : 0, Math.max(...rows.map(r => r[key])), log);
+  if (!log) yr[0] = 0;
+  const xs = mkScale(xr[0], xr[1], F.ML, F.ML + F.PW, false), ys = mkScale(yr[0], yr[1], F.MT + F.PH, F.MT, log);
+  const lab = { films: 'Films', places: 'Different places', countries: 'Different countries' }[key];
+  let s = axes(F, xs, ys, xr, yr, false, log, 'Year', lab + ' per year' + (log ? ' (log)' : ''), v => String(Math.round(v)));
+  rows.forEach(r => s += dot(xs(r.y), ys(r[key]), 3.8, '#de6f6f', `${r.y}: ${full(r.films)} films · ${full(r.places)} places · ${r.countries} countries`, .8));
+  return { svg: wrap(W, H, s), note: `${rows.length} years, one dot per year.` };
+}
+
+/* ---------- 8. Histogram as colorbar ---------- */
+function g8(o) {
+  const gm = genreMatrix(), k = +o.bins; let rl, cl, val, ML, rows;
+  if (o.ds === 'genre2') { rl = cl = gm.labels; val = (a, b) => a === b ? null : gm.M[a][b]; ML = 112; }
+  else { rows = topG('places', 20); rl = rows.map(g => g.label); cl = gm.labels; val = (a, b) => gcounts(rows[a])[gm.order[b]]; ML = 200; }
+  const vals = []; rl.forEach((_, a) => cl.forEach((_, b) => { const v = val(a, b); if (v !== null) vals.push(v); }));
+  const lo = Math.min(...vals), hi = Math.max(...vals), span = (hi - lo) || 1, tf = v => (v - lo) / span;
+  const cs = 30, MT = 28, GW = cs * cl.length, GH = cs * rl.length, hx = ML + GW + 56, HW = 170, W = hx + HW + 40, H = MT + GH + 110;
+  const counts = new Array(k).fill(0); vals.forEach(v => counts[Math.min(k - 1, Math.floor(tf(v) * k))]++);
+  const clog = o.clog === 'log', cf = c => clog ? Math.log10(1 + c) : c, cmax = cf(Math.max(...counts)) || 1;
+  let s = heatGrid({ rl, cl, cs, ML, MT, val, tf, cmap: o.cmap, labels: false, tip: (a, b, v) => `${rl[a]} · ${cl[b]}: ${full(v)} films` });
+  const bh = GH / k;
+  counts.forEach((c, i) => {
+    const w = HW * cf(c) / cmax, y = MT + GH - (i + 1) * bh;
+    s += `<rect x="${hx}" y="${y}" width="${w}" height="${bh - 1}" fill="${cm(o.cmap, (i + .5) / k)}" data-tip="${esc(`${full(lo + i * span / k)}–${full(lo + (i + 1) * span / k)} films: ${full(c)} cells`)}"/>`;
+  });
+  [0, 1, 2, 3, 4].forEach(j => { const y = MT + GH - GH * j / 4; s += `<line x1="${hx - 4}" x2="${hx}" y1="${y}" y2="${y}" stroke="#c49a9a"/><text x="${hx - 8}" y="${y + 4}" text-anchor="end" fill="#c49a9a">${nf(lo + span * j / 4)}</text>`; });
+  s += `<line x1="${hx}" x2="${hx}" y1="${MT}" y2="${MT + GH}" stroke="#582c2f"/><text x="${hx + HW / 2}" y="${MT + GH + 32}" text-anchor="middle" fill="#c49a9a">Number of cells${clog ? ' (log)' : ''}</text><text x="${hx}" y="${MT - 0}" fill="#f7e8e6" dy="-0.2em" font-size="11">value histogram = colour bar</text>`;
+  return { svg: wrap(W, H, s), note: 'The colour bar is replaced by a histogram: each bar is coloured by the values it counts.' };
+}
+
+/* ---------- 9. Broken horizontal bars (timeline) ---------- */
+function g9(o) {
+  const rows = topG(o.grp, +o.n), thr = +o.thr, gap = +o.gap;
+  const segs = rows.map(g => {
+    const c = new Map(); yrs(g).forEach(y => c.set(y, (c.get(y) || 0) + 1));
+    const ya = [...c].filter(([, v]) => v >= thr).map(([y]) => y).sort((a, b) => a - b), r = [];
+    ya.forEach(y => { const l = r[r.length - 1]; if (l && y - l[1] <= gap + 1) l[1] = y; else r.push([y, y]); });
+    return r;
+  });
+  const all = segs.flat(); if (!all.length) return { svg: '<p class="hint">No years reach that threshold.</p>', note: '' };
+  const lo = Math.floor(Math.min(...all.map(s => s[0])) / 10) * 10, hi = Math.ceil((Math.max(...all.map(s => s[1])) + 1) / 10) * 10;
+  const ML = lw(rows), RH = 30, MT = 10, W = GW0, PW = W - ML - 24, H = MT + rows.length * RH + 54, x = y => ML + PW * (y - lo) / (hi - lo);
+  let s = `<rect x="${ML}" y="${MT}" width="${PW}" height="${rows.length * RH}" fill="#241414" stroke="#582c2f"/>`;
+  linTicks(lo, hi, 10).forEach(y => { s += `<line x1="${x(y)}" x2="${x(y)}" y1="${MT}" y2="${MT + rows.length * RH}" stroke="#582c2f" opacity=".6"/><text x="${x(y)}" y="${MT + rows.length * RH + 16}" text-anchor="middle" fill="#c49a9a">${y}</text>`; });
+  rows.forEach((g, i) => {
+    s += `<text x="${ML - 10}" y="${MT + i * RH + RH / 2 + 4}" text-anchor="end" fill="#f7e8e6">${esc(cut(g.label))}</text>`;
+    segs[i].forEach(([a, b]) => { s += `<rect x="${x(a)}" y="${MT + i * RH + 5}" width="${Math.max(2, x(b + 1) - x(a))}" height="${RH - 10}" rx="2" fill="${gcol(i)}" stroke="#2c1919" stroke-width=".6" data-tip="${esc(`${g.label}: ${a}${b > a ? '–' + b : ''}`)}"/>`; });
+  });
+  s += `<text x="${ML + PW / 2}" y="${MT + rows.length * RH + 42}" text-anchor="middle" fill="#c49a9a">Year</text>`;
+  return { svg: wrap(W, H, s), note: `Bars mark runs of years with at least ${thr} film${thr > 1 ? 's' : ''} shot there${gap ? `, bridging gaps of up to ${gap} year${gap > 1 ? 's' : ''}` : ''}.` };
+}
+
+/* ---------- gallery plumbing ---------- */
+const N5 = ['5', '8', '10', '15', '20', '30'];
+const GALLERY = [
+  { id: 1, title: 'Discrete distribution as horizontal bar chart', url: 'https://matplotlib.org/stable/gallery/lines_bars_and_markers/horizontal_barchart_distribution.html',
+    desc: 'When were the films shot? Each bar splits a location’s films into ordered decades, like the survey-answers example.',
+    ctl: [['grp', 'Locations by', OPT_GRP, 'cities'], ['n', 'How many', N5, '10'], ['lump', 'Lump earlier films before', ['1940', '1960', '1980', '2000'], '1960'], ['lab', 'Show values', 'check', true]], draw: g1 },
+  { id: 2, title: 'Scatter demo 2: varying marker colours and sizes', url: 'https://matplotlib.org/stable/gallery/lines_bars_and_markers/scatter_demo2.html',
+    desc: 'Locations by number of films and median film year, with colour and size carrying two more measures.',
+    ctl: [['grp', 'Locations by', OPT_GRP, 'cities'], ['n', 'How many', ['20', '40', '60', '100', '150'], '60'], ['gen', 'Colour = share of', GEN, 'Drama'], ['xs', 'X scale', [['log', 'Log'], ['linear', 'Linear']], 'log']], draw: g2 },
+  { id: 3, title: 'Mapping marker properties to multivariate data', url: 'https://matplotlib.org/stable/gallery/lines_bars_and_markers/multivariate_marker_plot.html',
+    desc: 'Smiley markers: position shows the genre mix, size shows number of films, tilt shows latitude and colour shows median year.',
+    ctl: [['grp', 'Locations by', OPT_GRP, 'cities'], ['n', 'How many', ['20', '30', '40', '60'], '30'], ['gx', 'X = % of', GEN, 'Drama'], ['gy', 'Y = % of', GEN, 'Comedy']], draw: g3 },
+  { id: 4, title: 'Scatter plot with a legend', url: 'https://matplotlib.org/stable/gallery/lines_bars_and_markers/scatter_with_legend.html',
+    desc: 'Countries by number of films and number of different places, in the three legend styles from the example.',
+    ctl: [['ver', 'Version', [['a', '1 · Colour groups + legend'], ['b', '2 · Size legend'], ['c', '3 · Colour bar']], 'a'], ['n', 'How many countries', ['20', '40', '60', '100'], '40']], draw: g4 },
+  { id: 5, title: 'Colormap normalisations: SymLogNorm', url: 'https://matplotlib.org/stable/gallery/images_contours_and_fields/colormap_normalizations_symlognorm.html',
+    desc: 'Genre co-occurrence with a choice of colour normalisation. Symlog is linear near zero and logarithmic above the threshold, so small and huge pairs both stay readable.',
+    ctl: [['norm', 'Normalisation', [['symlog', 'Symlog'], ['log', 'Log'], ['linear', 'Linear']], 'symlog'], ['lt', 'Symlog linear threshold', ['1', '10', '100'], '10'], ['cmap', 'Colormap', [['ylorrd', 'YlOrRd'], ['viridis', 'Viridis'], ['theme', 'Theme']], 'ylorrd'], ['diag', 'Show diagonal', 'check', false], ['nums', 'Show values', 'check', true]], draw: g5 },
+  { id: 6, title: 'Scatter plot on polar axis', url: 'https://matplotlib.org/stable/gallery/pie_and_polar_charts/polar_scatter.html',
+    desc: 'Angle is the genre, distance from the centre is the year, and dot size is the number of films.',
+    ctl: [['y0', 'Start year', ['1900', '1920', '1940', '1960'], '1920'], ['bs', 'Bin size (years)', ['2', '5', '10'], '5']], draw: g6 },
+  { id: 7, title: 'Scatter plot', url: 'https://matplotlib.org/stable/gallery/shapes_and_collections/scatter.html',
+    desc: 'The simple version: one dot per year.',
+    ctl: [['m', 'Y =', [['films', 'Films per year'], ['places', 'Places per year'], ['countries', 'Countries per year']], 'films'], ['from', 'From year', ['1900', '1920', '1950'], '1920'], ['ylog', 'Y scale', [['linear', 'Linear'], ['log', 'Log']], 'linear']], draw: g7 },
+  { id: 8, title: 'Histogram as colorbar', url: 'https://matplotlib.org/stable/gallery/color/colorbar_histogram.html',
+    desc: 'The colour bar is a histogram of the values, so you see both the colour scale and how the values are distributed.',
+    ctl: [['ds', 'Data', [['genre2', 'Genre × genre co-occurrence'], ['locgen', 'Top 20 places × genre']], 'genre2'], ['bins', 'Bins', ['10', '15', '20', '30'], '20'], ['clog', 'Count axis', [['lin', 'Linear'], ['log', 'Log']], 'log'], ['cmap', 'Colormap', [['viridis', 'Viridis'], ['ylorrd', 'YlOrRd'], ['theme', 'Theme']], 'viridis']], draw: g8 },
+  { id: 9, title: 'Broken horizontal bars', url: 'https://matplotlib.org/stable/gallery/lines_bars_and_markers/broken_barh.html',
+    desc: 'A timing diagram: which years had films shot in each location. Gaps in the bars are quiet years.',
+    ctl: [['grp', 'Locations by', OPT_GRP, 'countries'], ['n', 'How many', N5, '15'], ['thr', 'Min films per year', ['1', '2', '3', '5', '10'], '1'], ['gap', 'Bridge gaps up to (years)', ['0', '1', '2', '5'], '0']], draw: g9 },
+];
+
+function ctlHTML(ci, [k, l, op, def]) {
+  const id = `g${ci}_${k}`;
+  if (op === 'check') return `<label class="ck"><input type="checkbox" id="${id}"${def ? ' checked' : ''}> ${l}</label>`;
+  const opts = (typeof op === 'function' ? op() : op).map(x => Array.isArray(x) ? x : [x, x]);
+  return `<label>${l}<select id="${id}">${opts.map(([v, t]) => `<option value="${esc(v)}"${(v === def || t === def) ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
+}
+function gdraw(c) {
+  const o = {};
+  c.ctl.forEach(([k, , op]) => { const el = $(`g${c.id}_${k}`); o[k] = op === 'check' ? el.checked : el.value; });
+  try { const r = c.draw(o); $('gc' + c.id).innerHTML = r.svg; $('gn' + c.id).textContent = r.note || ''; }
+  catch (e) { console.error(e); $('gc' + c.id).innerHTML = `<p class="hint">Could not draw this chart (${esc(e.message)}).</p>`; }
+}
+function galleryInit() {
+  $('gal').innerHTML = GALLERY.map(c => `<div class="gcard"><h3>${c.id}. ${esc(c.title)}</h3><p class="gdesc">${esc(c.desc)} <a href="${c.url}" target="_blank" rel="noopener">Matplotlib example ↗</a></p><div class="ctls">${c.ctl.map(x => ctlHTML(c.id, x)).join('')}</div><div class="gchart" id="gc${c.id}"></div><div class="sec"><span id="gn${c.id}"></span><span class="xbtns" style="margin-left:auto"><button data-c="${c.id}" data-k="svg">Download SVG</button><button data-c="${c.id}" data-k="png">Download PNG</button></span></div></div>`).join('');
+  GALLERY.forEach(c => { c.ctl.forEach(x => $(`g${c.id}_${x[0]}`).onchange = () => gdraw(c)); gdraw(c); });
+  const tip = $('tip'), g = $('gal');
+  g.addEventListener('mousemove', e => {
+    const t = e.target.closest('[data-tip]');
+    if (!t) { tip.style.display = 'none'; return; }
+    tip.textContent = t.dataset.tip; tip.style.display = 'block';
+    tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8) + 'px'; tip.style.top = (e.clientY + 14) + 'px';
+  });
+  g.addEventListener('mouseleave', () => tip.style.display = 'none');
+  g.addEventListener('click', e => {
+    const b = e.target.closest('button[data-k]'); if (!b) return;
+    const el = $('gc' + b.dataset.c).querySelector('svg'); if (!el) return;
+    const vb = el.viewBox.baseVal, cl = el.cloneNode(true); cl.setAttribute('width', vb.width); cl.setAttribute('height', vb.height); cl.style.maxWidth = '';
+    const txt = cl.outerHTML, name = 'gallery-chart-' + b.dataset.c;
+    if (b.dataset.k === 'svg') return save(new Blob([txt], { type: 'image/svg+xml' }), name + '.svg');
+    const url = URL.createObjectURL(new Blob([txt], { type: 'image/svg+xml' })), img = new Image();
+    img.onload = () => { const c = document.createElement('canvas'); c.width = vb.width * 2; c.height = vb.height * 2; const x = c.getContext('2d'); x.scale(2, 2); x.drawImage(img, 0, 0, vb.width, vb.height); c.toBlob(bl => save(bl, name + '.png')); URL.revokeObjectURL(url); };
+    img.src = url;
+  });
 }
 </script>
 </body>
