@@ -692,9 +692,14 @@ function g8(o) {
 
 /* ---------- 9. Broken horizontal bars (timeline) ---------- */
 function g9(o) {
-  const rows = topG(o.grp, +o.n), thr = +o.thr, gap = +o.gap;
+  const thr = +o.thr, gap = +o.gap, gi = o.gen === 'all' ? -1 : +o.gen, gname = gi < 0 ? '' : D.genres[gi];
+  // with a genre picked, rank locations by films of that genre and count only those films
+  const rows = gi < 0 ? topG(o.grp, +o.n)
+    : groups(o.grp).map(g => ({ g, c: gcounts(g)[gi] })).filter(x => x.c > 0).sort((a, b) => b.c - a.c).slice(0, +o.n).map(x => x.g);
+  if (!rows.length) return { svg: '<p class="hint">No locations have films in this genre.</p>', note: '' };
+  const yearsOf = g => gi < 0 ? yrs(g) : g.films.filter(f => D.films[f][2].includes(gi)).map(f => D.films[f][1]).filter(y => y > 0);
   const segs = rows.map(g => {
-    const c = new Map(); yrs(g).forEach(y => c.set(y, (c.get(y) || 0) + 1));
+    const c = new Map(); yearsOf(g).forEach(y => c.set(y, (c.get(y) || 0) + 1));
     const ya = [...c].filter(([, v]) => v >= thr).map(([y]) => y).sort((a, b) => a - b), r = [];
     ya.forEach(y => { const l = r[r.length - 1]; if (l && y - l[1] <= gap + 1) l[1] = y; else r.push([y, y]); });
     return r;
@@ -706,10 +711,10 @@ function g9(o) {
   linTicks(lo, hi, 10).forEach(y => { s += `<line x1="${x(y)}" x2="${x(y)}" y1="${MT}" y2="${MT + rows.length * RH}" stroke="#582c2f" opacity=".6"/><text x="${x(y)}" y="${MT + rows.length * RH + 16}" text-anchor="middle" fill="#c49a9a">${y}</text>`; });
   rows.forEach((g, i) => {
     s += `<text x="${ML - 10}" y="${MT + i * RH + RH / 2 + 4}" text-anchor="end" fill="#f7e8e6">${esc(cut(g.label))}</text>`;
-    segs[i].forEach(([a, b]) => { s += `<rect x="${x(a)}" y="${MT + i * RH + 5}" width="${Math.max(2, x(b + 1) - x(a))}" height="${RH - 10}" rx="2" fill="${gcol(i)}" stroke="#2c1919" stroke-width=".6" data-tip="${esc(`${g.label}: ${a}${b > a ? '–' + b : ''}`)}"/>`; });
+    segs[i].forEach(([a, b]) => { s += `<rect x="${x(a)}" y="${MT + i * RH + 5}" width="${Math.max(2, x(b + 1) - x(a))}" height="${RH - 10}" rx="2" fill="${gcol(i)}" stroke="#2c1919" stroke-width=".6" data-tip="${esc(`${g.label}${gname ? ' · ' + gname : ''}: ${a}${b > a ? '–' + b : ''}`)}"/>`; });
   });
   s += `<text x="${ML + PW / 2}" y="${MT + rows.length * RH + 42}" text-anchor="middle" fill="#c49a9a">Year</text>`;
-  return { svg: wrap(W, H, s), note: `Bars mark runs of years with at least ${thr} film${thr > 1 ? 's' : ''} shot there${gap ? `, bridging gaps of up to ${gap} year${gap > 1 ? 's' : ''}` : ''}.` };
+  return { svg: wrap(W, H, s), note: `Bars mark runs of years with at least ${thr}${gname ? ' ' + gname : ''} film${thr > 1 ? 's' : ''} shot there${gap ? `, bridging gaps of up to ${gap} year${gap > 1 ? 's' : ''}` : ''}.` };
 }
 
 /* ---------- gallery plumbing ---------- */
@@ -741,7 +746,7 @@ const GALLERY = [
     ctl: [['ds', 'Data', [['genre2', 'Genre × genre co-occurrence'], ['locgen', 'Top 20 places × genre']], 'genre2'], ['bins', 'Bins', ['10', '15', '20', '30'], '20'], ['clog', 'Count axis', [['lin', 'Linear'], ['log', 'Log']], 'log'], ['cmap', 'Colormap', [['viridis', 'Viridis'], ['ylorrd', 'YlOrRd'], ['theme', 'Theme']], 'viridis']], draw: g8 },
   { id: 9, title: 'Broken horizontal bars', url: 'https://matplotlib.org/stable/gallery/lines_bars_and_markers/broken_barh.html',
     desc: 'A timing diagram: which years had films shot in each location. Gaps in the bars are quiet years.',
-    ctl: [['grp', 'Locations by', OPT_GRP, 'countries'], ['n', 'How many', N5, '15'], ['thr', 'Min films per year', ['1', '2', '3', '5', '10'], '1'], ['gap', 'Bridge gaps up to (years)', ['0', '1', '2', '5'], '0']], draw: g9 },
+    ctl: [['gen', 'Genre', () => [['all', 'All genres'], ...GEN()], 'all'], ['grp', 'Locations by', OPT_GRP, 'countries'], ['n', 'How many', N5, '15'], ['thr', 'Min films per year', ['1', '2', '3', '5', '10'], '1'], ['gap', 'Bridge gaps up to (years)', ['0', '1', '2', '5'], '0']], draw: g9 },
 ];
 
 function ctlHTML(ci, [k, l, op, def]) {
