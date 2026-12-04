@@ -83,7 +83,7 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':
 const COLORS = { 'Towns & cities':'#de6f6f', 'Landmarks & buildings':'#f2c879', 'Landscapes & nature':'#8fcf9b',
   'Studios & sets':'#b58ee0', 'Streets & squares':'#f2a1c4', 'Castles & palaces':'#7fb2d0', 'Countries & regions':'#d9d9d9' };
 let D, map, dots, ok, filmPlaces, catColor, activeFilm = null, yMin, yMax, timer;
-const radiusFor = z => z <= 3 ? 3 : z <= 5 ? 4 : z <= 8 ? 5.5 : 7;
+const radiusFor = z => z <= 3 ? 1.5 : z <= 5 ? 2.2 : z <= 8 ? 3.2 : 4.5;  // dot radius in px by zoom level
 
 fetch('data.json').then(r => r.json()).then(init).catch(e => {
   $('loading').textContent = 'Could not load data.json — run build_data.py and serve this folder over http (see README).';
@@ -165,7 +165,7 @@ function apply() {
     const vf = visibleFilms(p);
     if (!vf.length) return;
     vf.forEach(f => films.add(f));
-    const m = L.circleMarker([p[1], p[2]], { radius: r, color: '#1c1010', weight: .6, fillColor: catColor[p[4]], fillOpacity: .85 });
+    const m = L.circleMarker([p[1], p[2]], { radius: r, color: '#1c1010', weight: .3, fillColor: catColor[p[4]], fillOpacity: .85 });
     m.pi = i;
     markers.push(m);
   });
