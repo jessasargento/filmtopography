@@ -713,6 +713,26 @@ function drawLmCats() {
   $('lmcats').innerHTML = D.cats.map((c, i) => `<button class="chip2${LM.cats.has(i) ? ' on' : ''}" data-i="${i}" style="${LM.cats.has(i) ? 'background:var(--coral)' : ''}">${esc(c)}</button>`).join('');
 }
 
+/* Places that should be shown as one row in the landmarks chart. Only the main (most-filmed) US place of each name is used,
+   so unrelated small places with the same name (other Brooklyns, Burbanks...) are not pulled in. Each film is counted once. */
+const LM_MERGES = [
+  { label: 'Hollywood/LA', names: ['Hollywood', 'Los Angeles', 'Burbank'] },
+  { label: 'New York City', names: ['Manhattan', 'New York City', 'Brooklyn'] },
+];
+function lmMerged(pool) {
+  const out = pool.slice(), done = [];
+  LM_MERGES.forEach(m => {
+    const pick = m.names.map(nm => pool.filter(g => { const p = D.places[+g.key]; return p[0] === nm && p[3] === 'United States'; }).sort((a, b) => b.n - a.n)[0]).filter(Boolean);
+    if (pick.length < 2) return;
+    const set = new Set(); pick.forEach(g => g.films.forEach(f => set.add(f)));
+    pick.forEach(g => out.splice(out.indexOf(g), 1));
+    out.push({ key: 'merge:' + m.label, label: m.label, films: [...set], n: set.size });
+    done.push(`${m.label} = ${m.names.join(' + ')}`);
+  });
+  lmMerged.done = done;
+  return out;
+}
+
 function lmDraw() {
   const box = $('lmchart');
   if (!LM.cats.size) { box.innerHTML = '<p class="hint">Pick at least one place type above.</p>'; $('lmnote').textContent = ''; return; }
@@ -722,7 +742,7 @@ function lmDraw() {
     const c = gcounts(g)[gi];
     return v === 'count' ? c : v === 'share' ? 100 * c / g.n : (c / g.n) / (X.gtot[gi] / N);
   };
-  let rows = groups('places').filter(g => LM.cats.has(D.places[+g.key][4])).sort((a, b) => b.n - a.n).slice(0, n);
+  let rows = lmMerged(groups('places').filter(g => LM.cats.has(D.places[+g.key][4]))).sort((a, b) => b.n - a.n).slice(0, n);
   if (!rows.length) { box.innerHTML = '<p class="hint">No places of this type.</p>'; return; }
   if (sk !== 'films') rows = rows.slice().sort((a, b) => metric(b, +sk) - metric(a, +sk));   // rank by total first, then order by the chosen genre
   const W = 1240, ML = lw(rows), BARW = 130, cw = Math.min(72, Math.floor((W - ML - BARW - 50) / gens.length)), ch = 30, MT = 96;
@@ -748,7 +768,7 @@ function lmDraw() {
   s += `<defs><linearGradient id="lmgr" x1="0" x2="1" y1="0" y2="0">${RAMP.map((c, i) => `<stop offset="${i / (RAMP.length - 1)}" stop-color="rgb(${c.join(',')})"/>`).join('')}</linearGradient></defs><rect x="${ML}" y="${gy}" width="220" height="10" rx="3" fill="url(#lmgr)"/><text x="${ML}" y="${gy + 25}" fill="#c49a9a">${fmt(0)}</text><text x="${ML + 220}" y="${gy + 25}" text-anchor="end" fill="#c49a9a">${fmt(max)}</text>`;
   box.innerHTML = wrap(W, H, s);
   const kinds = [...LM.cats].map(i => D.cats[i]).join(', ');
-  $('lmnote').textContent = (v === 'lift' ? '1.0× = this genre is as common here as across all films; 2× = twice as common. ' : '') + `Top ${rows.length} places by films in: ${kinds}. A film with several genres counts once in each.`;
+  $('lmnote').textContent = (v === 'lift' ? '1.0× = this genre is as common here as across all films; 2× = twice as common. ' : '') + `Top ${rows.length} places by films in: ${kinds}. A film with several genres counts once in each.` + (lmMerged.done.length ? ' Merged rows: ' + lmMerged.done.join('; ') + ' (a film shot in several of them counts once).' : '');
 }
 </script>
 </body>
