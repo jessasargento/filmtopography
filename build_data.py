@@ -58,6 +58,37 @@ for _, g in df.groupby("location_slug"):
         sorted(set(int(x) for x in g["fid"])),
     ])
 
+# Merge neighbouring places that should read as one place. Only the main (most-filmed) US place of each
+# name is used, so unrelated small places with the same name (other Brooklyns, Burbanks...) stay separate.
+# Films are united, so a film shot in several of them is counted once.
+MERGES = [
+    ("Hollywood/Los Angeles", "Los Angeles", ["Hollywood", "Burbank"]),      # (new label, place whose coordinates are kept, places folded in)
+    ("New York City", "New York City", ["Manhattan", "Brooklyn"]),
+]
+
+
+def main_us(name):
+    c = [p for p in places if p[0] == name and p[3] == "United States"]
+    return max(c, key=lambda p: len(p[5])) if c else None
+
+
+for label, base, others in MERGES:
+    keep = main_us(base)
+    if keep is None:
+        continue
+    fids = set(keep[5])
+    for nm in others:
+        o = main_us(nm)
+        if o is not None and o is not keep:
+            fids |= set(o[5])
+            places[:] = [p for p in places if p is not o]
+    keep[0], keep[5] = label, sorted(fids)
+
+# Shorter country names for display (done after the merges above, which look for "United States")
+SHORT = {"United States": "US", "United Kingdom": "UK"}
+for p in places:
+    p[3] = SHORT.get(p[3], p[3])
+
 out = HERE / "data.json"
 out.write_text(json.dumps(
     {"genres": genre_list, "cats": cat_list, "films": films, "places": places},
