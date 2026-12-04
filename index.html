@@ -17,8 +17,18 @@
   #bar h1 { font-size:16px; margin:0; }
   .row { display:flex; gap:8px; align-items:center; }
   #count { color:var(--muted); font-size:12px; }
-  .lg { display:flex; flex-wrap:wrap; gap:4px 12px; font-size:11px; color:var(--muted); }
-  .lg i { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:5px; }
+  .lbl { color:var(--muted); font-size:12px; display:flex; flex-direction:column; gap:3px; }
+  .lbl small { opacity:.8; }
+  .chips3 { display:flex; flex-wrap:wrap; gap:6px; margin-top:2px; }
+  .c3 { width:auto; display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px; font-size:12px; background:var(--bg); color:var(--muted); border:1px solid var(--line); }
+  .c3 i { width:9px; height:9px; border-radius:50%; background:var(--c); }
+  .c3:hover { color:var(--fg); background:var(--surface-2); }
+  .c3.on { color:var(--fg); background:var(--surface-2); border-color:var(--c); box-shadow:inset 0 0 0 1px var(--c); }
+  .chips3.some .c3:not(.on) { opacity:.5; }
+  #dlg { display:none; font-size:11px; color:var(--muted); }
+  #dlg .gr { height:9px; border-radius:5px; margin:4px 0 2px; border:1px solid var(--line); }
+  #dlg .ends { display:flex; justify-content:space-between; }
+  .leaflet-heatmap-layer { pointer-events:none; }
   #sugg { display:none; border:1px solid var(--line); border-radius:8px; overflow:hidden; background:var(--surface-2); }
   #sugg div { padding:6px 9px; cursor:pointer; } #sugg div:hover { background:var(--mauve); }
   #chip { display:none; background:var(--coral); color:#2c1919; font-weight:600; border-radius:8px; padding:6px 9px; cursor:pointer; }
@@ -63,10 +73,16 @@
   <div id="chip"></div>
   <input id="place" placeholder="Search place, e.g. Paris">
   <select id="genre"><option value="">All genres</option></select>
-  <select id="cat"><option value="">All location types</option></select>
+  <div class="lbl">Location types <small>click to pick several · none selected = all</small><div class="chips3" id="cats"></div></div>
   <div class="row"><input id="y1" type="number" placeholder="From"><span>–</span><input id="y2" type="number" placeholder="To"></div>
+  <label class="lbl">Dot style
+    <select id="style">
+      <option value="dots">Dots · coloured by location type</option>
+      <option value="density">Density bubbles · size &amp; colour = # films</option>
+      <option value="heat">Heat glow · film hotspots</option>
+    </select></label>
+  <div id="dlg"></div>
   <div id="count"></div>
-  <div class="lg" id="legend"></div>
   <button id="reset">Reset filters</button>
 </div>
 
@@ -77,13 +93,23 @@
 </aside>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const COLORS = { 'Towns & cities':'#de6f6f', 'Landmarks & buildings':'#f2c879', 'Landscapes & nature':'#8fcf9b',
   'Studios & sets':'#b58ee0', 'Streets & squares':'#f2a1c4', 'Castles & palaces':'#7fb2d0', 'Countries & regions':'#d9d9d9' };
-let D, map, dots, ok, filmPlaces, catColor, activeFilm = null, yMin, yMax, timer;
+let D, map, dots, heat, ok, filmPlaces, catColor, activeFilm = null, yMin, yMax, timer;
+const catSel = new Set();   // selected location types (empty = all)
 const radiusFor = z => z <= 3 ? 1.5 : z <= 5 ? 2.2 : z <= 8 ? 3.2 : 4.5;  // dot radius in px by zoom level
+const bubbleZoom = z => z <= 3 ? .55 : z <= 5 ? .8 : 1;                    // density bubbles shrink when zoomed out
+const DENS = ['#b05a5a', '#de6f6f', '#f2c879', '#fff3d6'];                  // density colour ramp, few -> many films
+const HEAT = { .2: '#582c2f', .45: '#b05a5a', .7: '#de6f6f', .9: '#f2c879', 1: '#fff3d6' };
+function densColor(t) {
+  const k = Math.max(0, Math.min(1, t)) * (DENS.length - 1), i = Math.min(Math.floor(k), DENS.length - 2), u = k - i;
+  const a = [1, 3, 5].map(j => parseInt(DENS[i].slice(j, j + 2), 16)), b = [1, 3, 5].map(j => parseInt(DENS[i + 1].slice(j, j + 2), 16));
+  return `rgb(${a.map((v, j) => Math.round(v + (b[j] - v) * u)).join(',')})`;
+}
 
 fetch('data.json').then(r => r.json()).then(init).catch(e => {
   $('loading').textContent = 'Could not load data.json — run build_data.py and serve this folder over http (see README).';
@@ -98,18 +124,27 @@ function init(d) {
   yMin = Math.min(...ys); yMax = Math.max(...ys);
   $('y1').value = yMin; $('y2').value = yMax;
   D.genres.forEach((g, i) => $('genre').add(new Option(g, i)));
-  D.cats.forEach((c, i) => $('cat').add(new Option(c, i)));
-  $('legend').innerHTML = D.cats.map((c, i) => `<span><i style="background:${catColor[i]}"></i>${esc(c)}</span>`).join('');
+  drawCats();
+  $('cats').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const i = +b.dataset.i; catSel.has(i) ? catSel.delete(i) : catSel.add(i);
+    drawCats(); apply();
+  };
 
   map = L.map('map', { preferCanvas: true, worldCopyJump: true }).setView([30, 10], 2);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
   }).addTo(map);
-  map.on('zoomend', () => { if (dots) { const r = radiusFor(map.getZoom()); dots.eachLayer(m => m.setRadius(r)); } });
+  map.on('zoomend', () => {
+    if (!dots) return;
+    const z = map.getZoom(), mode = $('style').value;
+    if (mode === 'dots') { const r = radiusFor(z); dots.eachLayer(m => m.setRadius(r)); }
+    else if (mode === 'density') dots.eachLayer(m => m.setRadius(m.baseR * bubbleZoom(z)));
+  });
   map.on('movestart zoomstart', hideHover);
 
   ['q', 'place', 'y1', 'y2'].forEach(id => $(id).addEventListener('input', () => { if (id === 'q') suggest(); schedule(); }));
-  ['genre', 'cat'].forEach(id => $(id).addEventListener('change', apply));
+  ['genre', 'style'].forEach(id => $(id).addEventListener('change', apply));
   $('reset').onclick = reset;
   $('chip').onclick = () => { activeFilm = null; $('chip').style.display = 'none'; apply(); };
   $('close').onclick = () => $('panel').style.display = 'none';
@@ -129,7 +164,7 @@ const schedule = () => { clearTimeout(timer); timer = setTimeout(apply, 250); };
 
 function reset() {
   ['q', 'place'].forEach(id => $(id).value = '');
-  $('genre').value = ''; $('cat').value = '';
+  $('genre').value = ''; catSel.clear(); drawCats();
   $('y1').value = yMin; $('y2').value = yMax;
   activeFilm = null; $('chip').style.display = 'none';
   apply();
@@ -152,23 +187,48 @@ function computeOk() {
 
 const visibleFilms = p => p[5].filter(f => ok[f]);
 
+function drawCats() {
+  const el = $('cats');
+  el.className = 'chips3' + (catSel.size ? ' some' : '');
+  el.innerHTML = D.cats.map((c, i) => `<button class="c3${catSel.has(i) ? ' on' : ''}" data-i="${i}" style="--c:${catColor[i]}"><i></i>${esc(c)}</button>`).join('');
+}
+
 function apply() {
   hideHover();
   computeOk();
+  const mode = $('style').value, z = map.getZoom();
   const pq = $('place').value.trim().toLowerCase();
-  const cat = $('cat').value === '' ? -1 : +$('cat').value;
-  const r = radiusFor(map.getZoom());
-  const markers = []; const films = new Set();
+  const rows = [], films = new Set(); let maxV = 1;
   D.places.forEach((p, i) => {
     if (pq && !p[0].toLowerCase().includes(pq)) return;
-    if (cat >= 0 && p[4] !== cat) return;
+    if (catSel.size && !catSel.has(p[4])) return;
     const vf = visibleFilms(p);
     if (!vf.length) return;
     vf.forEach(f => films.add(f));
-    const m = L.circleMarker([p[1], p[2]], { radius: r, color: '#1c1010', weight: .3, fillColor: catColor[p[4]], fillOpacity: .85 });
-    m.pi = i;
-    markers.push(m);
+    if (vf.length > maxV) maxV = vf.length;
+    rows.push([i, vf.length]);
   });
+  if (mode === 'density') rows.sort((a, b) => b[1] - a[1]);   // big bubbles at the back, small ones on top
+  const lm = Math.log(maxV);
+  const markers = rows.map(([i, v]) => {
+    const p = D.places[i], ll = [p[1], p[2]]; let m;
+    if (mode === 'density') {
+      const col = densColor(lm ? Math.pow(Math.log(v) / lm, .6) : .5), base = 3 + 24 * Math.sqrt(v / maxV);
+      m = L.circleMarker(ll, { radius: base * bubbleZoom(z), color: col, weight: 1, opacity: .9, fillColor: col, fillOpacity: .5 });
+      m.baseR = base;
+    } else if (mode === 'heat') {
+      m = L.circleMarker(ll, { radius: 7, stroke: false, fillOpacity: 0 });   // invisible, only there for hover & click
+    } else {
+      m = L.circleMarker(ll, { radius: radiusFor(z), color: '#1c1010', weight: .3, fillColor: catColor[p[4]], fillOpacity: .85 });
+    }
+    m.pi = i;
+    return m;
+  });
+  if (heat) { map.removeLayer(heat); heat = null; }
+  if (mode === 'heat' && L.heatLayer) {
+    heat = L.heatLayer(rows.map(([i, v]) => [D.places[i][1], D.places[i][2], Math.log(1 + v) / Math.log(1 + maxV)]),
+      { radius: 12, blur: 16, maxZoom: 8, minOpacity: .3, gradient: HEAT }).addTo(map);
+  }
   if (dots) map.removeLayer(dots);
   dots = L.featureGroup(markers).addTo(map);
   dots.on('click', e => { hideHover(); openPlace(e.layer.pi); });
@@ -176,6 +236,11 @@ function apply() {
   dots.on('mousemove', e => { lastE = e; if ($('hover').style.display === 'block') placeHover(e); });
   dots.on('mouseout', hideHover);
   $('count').textContent = `${markers.length.toLocaleString()} places · ${films.size.toLocaleString()} films`;
+  const g = [DENS.map((c, i) => `${c} ${Math.round(100 * i / (DENS.length - 1))}%`).join(',')];
+  $('dlg').style.display = mode === 'dots' ? 'none' : 'block';
+  $('dlg').innerHTML = mode === 'density'
+    ? `Colour &amp; size = films at the place<div class="gr" style="background:linear-gradient(90deg,${g})"></div><div class="ends"><span>1 film</span><span>${maxV.toLocaleString()} films</span></div>`
+    : mode === 'heat' ? (L.heatLayer ? 'Brighter glow = more films nearby. Hover or click still works.' : 'The heat layer could not load (check your connection).') : '';
   return markers;
 }
 
