@@ -343,23 +343,34 @@ const axisTitle = (x, y, txt) => `<text x="${x}" y="${y}" text-anchor="middle" f
 
 /* ---------- 1. dot plot ---------- */
 function dotPlot(rows, gens, o) {
-  const RH = 28, ML = lw(rows), LEG = 150, W = 980, MT = 14, MB = 52, PW = W - ML - LEG - 24, log = o.scale === 'log', pct = o.val === 'share';
+  const W = 1240, n = gens.length, RH = n <= 8 ? 36 : 28, ML = lw(rows), PW = W - ML - 30, MB = 52, log = o.scale === 'log', pct = o.val === 'share';
+  // legend runs along the top (wraps onto more lines if there are many genres) so the plot can use the full width
+  let lx = ML, ly = 8, leg = '';
+  gens.forEach(g => {
+    const w = 30 + D.genres[g].length * 7;
+    if (lx + w > W - 20) { lx = ML; ly += 22; }
+    leg += `<circle cx="${lx + 6}" cy="${ly + 6}" r="5.5" fill="${gcol(g)}"/><text x="${lx + 18}" y="${ly + 10}" fill="#f7e8e6">${esc(D.genres[g])}</text>`;
+    lx += w + 8;
+  });
+  const MT = ly + 34;
   const f = v => log ? Math.log10(v + 1) : v;
   const val = (g, gi) => pct ? 100 * gcounts(g)[gi] / g.n : gcounts(g)[gi];
   let max = 0; rows.forEach(g => gens.forEach(gi => max = Math.max(max, f(val(g, gi)))));
   const ticks = axisTicks(max, log), top = ticks[ticks.length - 1].p || 1, x = p => ML + PW * p / top;
-  const ph = rows.length * RH, H = MT + Math.max(ph, gens.length * 18 + 8) + MB;
+  const ph = rows.length * RH, H = MT + ph + MB;
+  // with few genres, nudge each genre up/down a little inside its row so dots that share a value don't sit on top of each other
+  const step = n <= 8 ? Math.min(5, (RH - 14) / Math.max(1, n - 1)) : 0;
   let s = ticks.map(t => `<line x1="${x(t.p)}" x2="${x(t.p)}" y1="${MT}" y2="${MT + ph}" stroke="#582c2f" opacity=".7"/><text x="${x(t.p)}" y="${MT + ph + 16}" text-anchor="middle" fill="#c49a9a">${nf(t.v)}${pct ? '%' : ''}</text>`).join('');
   rows.forEach((g, i) => {
     const cy = MT + i * RH + RH / 2;
     s += `<line x1="${ML}" x2="${ML + PW}" y1="${cy}" y2="${cy}" stroke="#582c2f" opacity=".5"/><text x="${ML - 10}" y="${cy + 4}" text-anchor="end" fill="#f7e8e6"><title>${esc(g.label)}</title>${esc(cut(g.label))}</text>`;
-    gens.forEach(gi => {
+    gens.forEach((gi, k) => {
       const c = gcounts(g)[gi];
-      s += `<circle cx="${x(f(val(g, gi)))}" cy="${cy}" r="6" fill="${gcol(gi)}" fill-opacity=".92" stroke="#1c1010" stroke-width=".8" data-tip="${esc(g.label)} · ${esc(D.genres[gi])}: ${full(c)} films (${(100 * c / g.n).toFixed(1)}% of ${full(g.n)})"/>`;
+      s += `<circle cx="${x(f(val(g, gi)))}" cy="${cy + (k - (n - 1) / 2) * step}" r="5.5" fill="${gcol(gi)}" fill-opacity=".92" stroke="#1c1010" stroke-width=".8" data-tip="${esc(g.label)} · ${esc(D.genres[gi])}: ${full(c)} films (${(100 * c / g.n).toFixed(1)}% of ${full(g.n)})"/>`;
     });
   });
   s += axisTitle(ML + PW / 2, MT + ph + 40, (pct ? '% of films at this location' : 'Number of films for this genre') + (log ? ' (log scale)' : ''));
-  return wrap(W, H, s + legend(gens, W - LEG, MT));
+  return wrap(W, H, s + leg);
 }
 
 /* ---------- 2. stacked bars ---------- */
